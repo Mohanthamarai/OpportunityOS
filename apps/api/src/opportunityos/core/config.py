@@ -1,0 +1,65 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../../.env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "OpportunityOS"
+    app_env: Literal["development", "staging", "production", "test"] = "development"
+    app_debug: bool = False
+    app_log_level: str = "INFO"
+    api_v1_prefix: str = "/api/v1"
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+
+    database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/opportunityos"
+    database_echo: bool = False
+
+    redis_url: str = "redis://localhost:6379/0"
+    celery_broker_url: str = "redis://localhost:6379/0"
+    celery_result_backend: str | None = None
+    # Explicit dev-only opt-in; production/staging MUST use Redis and fail closed if unavailable.
+    allow_in_memory_rate_limiter: bool = False
+
+    supabase_url: str | None = None
+    supabase_jwt_secret: str | None = None
+    supabase_jwt_audience: str = "authenticated"
+    supabase_jwt_issuer: str | None = None
+    supabase_jwks_url: str | None = None
+    supabase_jwt_algorithm: Literal["auto", "HS256", "ES256", "RS256"] = "auto"
+    supabase_jwks_cache_ttl_seconds: int = 300
+
+    crawler_user_agent: str = "OpportunityOSBot/0.1 (+https://opportunityos.example/bot)"
+    crawler_default_timeout_seconds: int = 20
+    crawler_respect_robots_txt: bool = True
+
+    ai_provider: str = "disabled"
+    ai_model: str | None = None
+    ai_api_key: str | None = None
+    ai_base_url: str | None = None
+    ai_timeout_seconds: float = 45.0
+    ai_max_retries: int = 2
+    ai_max_concurrency: int = 4
+    ai_input_cost_per_1m_usd: float | None = None
+    ai_output_cost_per_1m_usd: float | None = None
+
+    @property
+    def resolved_jwt_issuer(self) -> str | None:
+        if self.supabase_jwt_issuer:
+            return self.supabase_jwt_issuer.rstrip("/")
+        if self.supabase_url:
+            return f"{self.supabase_url.rstrip('/')}/auth/v1"
+        return None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,15 @@
+# OpportunityOS — Phase 7A Global Data Normalization Readiness Review
+
+**Date:** 2026-12-25  
+**Scope:** Read-only audit of existing models/normalizers (`apps/api/src/opportunityos/db/models.py`, `modules/ingestion/normalize.py`, `modules/intelligence/language.py`, `migrations/versions/0002_fts_search_vector_trigger.py`). **No schema modifications made.**
+
+---
+
+| Dimension | Current Capability | Confirmed Gaps | Recommended Future Action (Phase 7B / 7C) |
+| --- | --- | --- | --- |
+| **Countries & Regions** | Single `country_code` (`CHAR(2)` ISO 3166-1 alpha-2), free-text `region`, `city`, `is_global` bool on `opportunities`. | Cannot represent **multi-country eligibility** (e.g., EU-27, ASEAN, Commonwealth) or **excluded countries** cleanly as queryable sets. | Add `opportunity_eligible_countries` (or `JSONB` array + GIN index) in a future Phase 7B/7C migration. |
+| **Languages** | `language_code` (`VARCHAR(12)`) on `opportunities`, `opportunity_translations` table, deterministic script+stopword detector (`en, es, fr, de, hi, ar, ja, zh`), `translated_summary_en` kept separate. | BCP 47 normalization (e.g., `pt-BR`, `zh-Hans`) not yet validated. Light Latin-script detector only covers 4 European languages. | Add BCP 47 validator + optional `langdetect`/`fasttext` or LLM-assisted fallback flagged `language_uncertain`. |
+| **Multilingual Search** | PostgreSQL `search_vector` (`TSVECTOR`) trigger using `'simple'` config (language-neutral tokenization). | `'simple'` lacks stemming for English/French/Spanish/German and **does not segment CJK/Thai/Japanese** text well. `opportunity_translations` is not yet indexed for search. | Add per-language `tsvector` or move to **Meilisearch / Typesense / OpenSearch** when multilingual traffic grows (Phase 7C). |
+| **Dates & Timezones** | All timestamps stored as `TIMESTAMPTZ` (UTC); `timezone_hint` and `original_deadline_text` preserved on candidates; ambiguous dates stay `NULL`. | `opportunities` stores `timezone_hint`, **not** `original_deadline_text` directly after promotion; no DST ambiguity warning when source gives naive local datetime like `"2027-03-14 02:30"`. | Copy `original_deadline_text` during promotion & use Python `zoneinfo.ZoneInfo` with explicit DST fold/gap checks when `timezone_hint` is known. |
+| **Currencies & Financial Fields** | ISO 4217 3-letter `reward_currency` check, `reward_amount_min`/`max`/`interval`, separate `fee_amount`/`fee_currency` on candidates, separate prize/funding/grant/stipend fields in Phase 3 AI schema. **Zero silent currency conversion.** | `opportunities` table doesn't yet have dedicated `fee_amount`/`fee_currency` columns (currently on `opportunity_candidates`). | Add nullable `fee_amount`/`fee_currency` on `opportunities` before promoting paid opportunities. No FX conversion without explicit timestamped rate source. |
+| **Opportunity Formats** | `format` (`online`, `in_person`, `hybrid`, `NULL`) normalized; `offline` mapped to `in_person`. | Cannot distinguish *"online but restricted to residents of Country X"* purely from `format`. | Pair `format` with `eligible_countries` / `is_global` consistently in discovery filters & UI. |

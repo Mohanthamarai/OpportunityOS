@@ -1,0 +1,13 @@
+region_or_country,hackathon,competition,scholarship,internship,fellowship,research_program,grant,funding,startup_challenge,award,course,developer_program,conference,exchange_program,volunteering,coverage_notes
+United States,NO_API,NO_API,GAP,ACTIVE_AUTH(USAJOBS),ACTIVE_AUTH(USAJOBS),LEAD(NSF),ACTIVE(Grants.gov),ACTIVE(Grants.gov),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"Active official APIs for grants & student/early-career federal jobs; hackathons/scholarships remain gaps"
+Canada,GAP,GAP,GAP,GAP,GAP,GAP,DATASET(open.canada.ca),DATASET(open.canada.ca),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"CKAN proactive disclosure is awarded history, not open calls"
+Europe (EU-wide),NO_API,GAP,NO_API(DAAD),GAP,GAP,ACTIVE(EU_SEDIA),ACTIVE(EU_SEDIA),ACTIVE(EU_SEDIA),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"EU SEDIA active; DAAD lacks official public API"
+United Kingdom,GAP,GAP,GAP,GAP,GAP,PLANNED(UKRI_GtR),PLANNED(UKRI_GtR),PLANNED(UKRI_GtR),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"UKRI GtR v3 API is keyless Open Gov Licence (primarily awarded/funded research)"
+South Asia (India),GAP,GAP,DATASET(data.gov.in),GAP,GAP,GAP,DATASET(data.gov.in),GAP,GAP,GAP,GAP,GAP,GAP,GAP,GAP,"No verified live open-call API yet; MyGov/AIM remain research leads"
+East Asia,GAP,GAP,GAP,GAP,GAP,LEAD(OpenAlex_KAKEN),LEAD(OpenAlex),GAP,GAP,GAP,GAP,GAP,GAP,GAP,GAP,"No verified live open-call API in East Asia yet"
+Southeast Asia,GAP,GAP,GAP,GAP,GAP,GAP,PLANNED(WorldBank),PLANNED(WorldBank),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"Covered indirectly by multilateral World Bank & ReliefWeb APIs"
+Africa,GAP,GAP,GAP,PLANNED(ReliefWeb),PLANNED(ReliefWeb),GAP,PLANNED(WorldBank),PLANNED(WorldBank),GAP,GAP,PLANNED(ReliefWeb),GAP,PLANNED(ReliefWeb),GAP,PLANNED(UNV/ReliefWeb),"Strongest near-term uplift via ReliefWeb + UNV + World Bank"
+Latin America & Caribbean,GAP,GAP,GAP,PLANNED(ReliefWeb),PLANNED(ReliefWeb),GAP,PLANNED(WorldBank),PLANNED(WorldBank),GAP,GAP,PLANNED(ReliefWeb),GAP,PLANNED(ReliefWeb),GAP,PLANNED(UNV/ReliefWeb),"Multilateral coverage via ReliefWeb + UNV + World Bank"
+Middle East,GAP,GAP,GAP,PLANNED(ReliefWeb),PLANNED(ReliefWeb),GAP,PLANNED(WorldBank),GAP,GAP,GAP,PLANNED(ReliefWeb),GAP,PLANNED(ReliefWeb),GAP,PLANNED(UNV/ReliefWeb),"Multilateral coverage via ReliefWeb + UNV"
+Oceania (Australia),GAP,GAP,GAP,GAP,GAP,NO_API(GrantConnect),NO_API(GrantConnect),NO_API(GrantConnect),GAP,GAP,GAP,GAP,GAP,GAP,GAP,"GrantConnect offers spreadsheet exports only, no public API"
+Global / Multilateral,NO_API(Devpost),NO_API(Devpost),GAP,PLANNED(ReliefWeb),PLANNED(ReliefWeb),PLANNED(OpenAlex),PLANNED(WorldBank),PLANNED(WorldBank),GAP,GAP,PLANNED(ReliefWeb),NO_API(GSoC),PLANNED(ReliefWeb),PLANNED(UNV),PLANNED(UNV/ReliefWeb),"ReliefWeb + UNV unlock courses, volunteering, internships, fellowships, conferences"

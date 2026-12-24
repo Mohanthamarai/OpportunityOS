@@ -1,0 +1,74 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+
+from opportunityos.core.config import get_settings
+from opportunityos.core.logging import configure_logging
+from opportunityos.db.session import get_session_factory
+from opportunityos.modules.admin_ops.router import admin_ops_router
+from opportunityos.modules.opportunities.router import (
+    categories_router,
+    opportunities_router,
+    search_router,
+)
+from opportunityos.modules.platform.router import platform_router
+from opportunityos.modules.sources.router import admin_sources_router
+from opportunityos.modules.users.router import users_router
+from opportunityos.modules.verification.router import reviews_router
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    configure_logging(settings.app_log_level)
+    yield
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+
+    app = FastAPI(
+        title=f"{settings.app_name} API",
+        version="0.1.0",
+        description=(
+            "Global opportunity intelligence platform API. "
+            "Public endpoints expose only verified, published opportunities; unknown fields remain null."
+        ),
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/health", tags=["health"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "service": settings.app_name}
+
+    @app.get("/ready", tags=["health"])
+    async def ready() -> dict[str, str]:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            await session.execute(text("SELECT 1"))
+        return {"status": "ready"}
+
+    api_prefix = settings.api_v1_prefix
+    app.include_router(categories_router, prefix=api_prefix)
+    app.include_router(opportunities_router, prefix=api_prefix)
+    app.include_router(search_router, prefix=api_prefix)
+    app.include_router(users_router, prefix=api_prefix)
+    app.include_router(platform_router, prefix=api_prefix)
+    app.include_router(admin_sources_router, prefix=api_prefix)
+    app.include_router(reviews_router, prefix=api_prefix)
+    app.include_router(admin_ops_router, prefix=api_prefix)
+
+    return app
+
+
+app = create_app()
