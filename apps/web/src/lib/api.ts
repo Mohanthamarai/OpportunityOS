@@ -22,7 +22,7 @@ export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number | null; error: string };
 
-const TOKEN_STORAGE_KEY = "opportunityos_access_token";
+const LEGACY_TOKEN_STORAGE_KEY = "opportunityos_access_token";
 
 export function getApiBase(): string {
   const isServer = typeof window === "undefined";
@@ -32,31 +32,27 @@ export function getApiBase(): string {
   return (base ?? "http://localhost:8000").replace(/\/$/, "");
 }
 
-export function getStoredAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const val = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    return val && val.trim().length > 0 ? val.trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredAccessToken(token: string): void {
+/** Remove any legacy localStorage JWT left over from pre-SSR builds. */
+export function clearLegacyStoredToken(): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export function clearStoredAccessToken(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
   } catch {
     // ignore storage errors
+  }
+}
+
+export async function logoutSession(): Promise<boolean> {
+  clearLegacyStoredToken();
+  try {
+    const res = await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -78,21 +74,25 @@ async function apiRequest<T>(
   const { requireAuth = false, nextRevalidate, headers: customHeaders, ...rest } = options;
   const headers = new Headers(customHeaders);
 
-  if (requireAuth && typeof window !== "undefined") {
-    const token = getStoredAccessToken();
-    if (token && !headers.has("Authorization")) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
-  }
-
   if (rest.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+
+  // Authenticated requests route through the same-origin Next.js BFF (/api/bff/*),
+  // which reads the HttpOnly Supabase session cookie server-side and attaches the
+  // Bearer token to FastAPI. Zero tokens ever reach browser JS or localStorage.
+  const targetUrl =
+    requireAuth && path.startsWith("/api/v1/")
+      ? `/api/bff/${path.slice("/api/v1/".length)}`
+      : `${getApiBase()}${path}`;
 
   const fetchOpts: RequestInit = {
     ...rest,
     headers,
   };
+  if (requireAuth) {
+    fetchOpts.credentials = "same-origin";
+  }
   if (typeof nextRevalidate === "number") {
     fetchOpts.next = { revalidate: nextRevalidate };
   } else {
@@ -100,7 +100,7 @@ async function apiRequest<T>(
   }
 
   try {
-    const res = await fetch(`${getApiBase()}${path}`, fetchOpts);
+    const res = await fetch(targetUrl, fetchOpts);
     if (!res.ok) {
       return { ok: false, status: res.status, error: await parseErrorMessage(res) };
     }

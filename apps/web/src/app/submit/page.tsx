@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock, ExternalLink, Info, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, Info, XCircle } from "lucide-react";
 
-import { getApiBase, getStoredAccessToken } from "@/lib/api";
+import { clearLegacyStoredToken, getApiBase } from "@/lib/api";
+import { AuthBanner } from "@/components/AuthBanner";
 import type { Category } from "@/lib/types";
 
 interface OrganizerSubmission {
@@ -60,7 +61,7 @@ const STATUS_META: Record<string, { label: string; className: string; help: stri
 };
 
 export default function SubmitOpportunityPage() {
-  const [token, setToken] = useState<string | null>(null);
+  const [authenticated, setAuthenticated] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [submissions, setSubmissions] = useState<OrganizerSubmission[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -93,20 +94,33 @@ export default function SubmitOpportunityPage() {
     }
   }
 
-  async function loadSubmissions(accessToken: string | null) {
-    if (!accessToken) {
-      setSubmissions([]);
-      setLoadingList(false);
-      return;
-    }
+  async function loadSubmissions() {
     setLoadingList(true);
     setListError(null);
     try {
-      const res = await fetch(`${getApiBase()}/api/v1/organizer/submissions`, {
+      const sessRes = await fetch("/api/auth/session", {
         cache: "no-store",
-        headers: { Authorization: `Bearer ${accessToken}` },
+        credentials: "same-origin",
+      });
+      if (!sessRes.ok) {
+        setAuthenticated(false);
+        setSubmissions([]);
+        return;
+      }
+      const sess = (await sessRes.json()) as { authenticated?: boolean };
+      if (!sess.authenticated) {
+        setAuthenticated(false);
+        setSubmissions([]);
+        return;
+      }
+      setAuthenticated(true);
+
+      const res = await fetch("/api/bff/organizer/submissions", {
+        cache: "no-store",
+        credentials: "same-origin",
       });
       if (res.status === 401) {
+        setAuthenticated(false);
         setListError("Your session is invalid or expired. Please sign in to view submissions.");
         setSubmissions([]);
       } else if (!res.ok) {
@@ -122,10 +136,9 @@ export default function SubmitOpportunityPage() {
   }
 
   useEffect(() => {
-    const stored = getStoredAccessToken();
-    setToken(stored);
+    clearLegacyStoredToken();
     void loadCategories();
-    void loadSubmissions(stored);
+    void loadSubmissions();
   }, []);
 
   function toggleCategory(slug: string) {
@@ -138,7 +151,7 @@ export default function SubmitOpportunityPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) {
+    if (!authenticated) {
       setSubmitError("Authentication is required to submit an opportunity.");
       return;
     }
@@ -161,11 +174,11 @@ export default function SubmitOpportunityPage() {
     if (originalDeadlineText.trim()) payload.original_deadline_text = originalDeadlineText.trim();
 
     try {
-      const res = await fetch(`${getApiBase()}/api/v1/organizer/submissions`, {
+      const res = await fetch("/api/bff/organizer/submissions", {
         method: "POST",
+        credentials: "same-origin",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       });
@@ -194,7 +207,7 @@ export default function SubmitOpportunityPage() {
         setSourceLanguageTag("");
         setCountryCode("");
         setOriginalDeadlineText("");
-        await loadSubmissions(token);
+        await loadSubmissions();
       }
     } catch {
       setSubmitError("Network error while submitting to OpportunityOS API.");
@@ -229,20 +242,11 @@ export default function SubmitOpportunityPage() {
         </div>
       </div>
 
-      {!token ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-700"
-        >
-          <p className="flex items-center gap-2 font-semibold text-slate-900">
-            <ShieldAlert className="h-4 w-4 text-amber-600" aria-hidden="true" />
-            Sign in required
-          </p>
-          <p className="mt-1 text-xs text-slate-600">
-            Add your access token on the Profile page to submit an opportunity and track your own
-            private submissions.
-          </p>
-        </div>
+      {!authenticated ? (
+        <AuthBanner
+          title="Sign in to submit an opportunity"
+          message="Sign in with your OpportunityOS account to submit official opportunities and track your private submissions."
+        />
       ) : (
         <form
           onSubmit={handleSubmit}
@@ -461,7 +465,7 @@ export default function SubmitOpportunityPage() {
           </div>
         ) : submissions.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-            {token
+            {authenticated
               ? "You have not submitted any opportunities yet."
               : "Sign in to view your submitted opportunities."}
           </div>

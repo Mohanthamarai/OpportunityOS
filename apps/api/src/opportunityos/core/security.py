@@ -114,6 +114,11 @@ def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipa
     _reject_unexpected_header_alg(token, allowed_algs)
 
     issuer = settings.resolved_jwt_issuer
+    if settings.app_env in {"production", "staging"} and not issuer:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="JWT issuer (SUPABASE_URL or SUPABASE_JWT_ISSUER) must be configured in production and staging.",
+        )
     options = {
         "require": ["sub", "exp", "aud"] + (["iss"] if issuer else []),
         "verify_signature": True,

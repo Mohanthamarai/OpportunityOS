@@ -1,9 +1,3 @@
-import { getStoredAccessToken } from "./api";
-
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
-
 export type AdminResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number | null; error: string };
@@ -12,17 +6,16 @@ export async function adminFetch<T>(
   path: string,
   init?: RequestInit,
 ): Promise<AdminResult<T>> {
-  const token = getStoredAccessToken();
-  const authHeader: Record<string, string> = token
-    ? { Authorization: `Bearer ${token}` }
-    : {};
+  const targetUrl = path.startsWith("/api/v1/")
+    ? `/api/bff/${path.slice("/api/v1/".length)}`
+    : path;
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(targetUrl, {
       ...init,
       cache: "no-store",
+      credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        ...authHeader,
         ...(init?.headers ?? {}),
       },
     });

@@ -215,3 +215,21 @@ def test_rbac_reviewer_and_admin_boundaries():
     assert client.get("/admin-only", headers=user_hdr).status_code == 403
     assert client.get("/admin-only", headers=rev_hdr).status_code == 403
     assert client.get("/admin-only", headers=adm_hdr).status_code == 200
+
+
+def test_production_and_staging_require_jwt_issuer():
+    secret = "super-secret-test-key-minimum-32-bytes"
+    token = _make_hs256_token(secret)
+    for env in ("staging", "production"):
+        settings = Settings(
+            app_env=env,
+            supabase_jwt_secret=secret,
+            supabase_jwt_algorithm="HS256",
+            supabase_url=None,
+            supabase_jwt_issuer=None,
+            allow_in_memory_rate_limiter=False,
+            cors_origins=["https://opportunityos.example"],
+        )
+        with pytest.raises(Exception) as exc:
+            decode_supabase_jwt(token, settings)
+        assert exc.value.status_code == 503

@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { KeyRound, Lock, LogOut } from "lucide-react";
-import { clearStoredAccessToken, getStoredAccessToken, setStoredAccessToken } from "@/lib/api";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Lock, LogIn, LogOut } from "lucide-react";
+
+import { clearLegacyStoredToken, logoutSession } from "@/lib/api";
 
 interface AuthBannerProps {
   title?: string;
@@ -12,20 +15,16 @@ interface AuthBannerProps {
 
 export function AuthBanner({
   title = "Sign in required",
-  message = "This section displays your personal OpportunityOS data. Connect your session token to view and manage your private records.",
-  onTokenChange,
+  message = "This section displays your personal OpportunityOS data. Sign in to view and manage your private records.",
 }: AuthBannerProps) {
-  const [tokenInput, setTokenInput] = useState("");
-  const [showTokenForm, setShowTokenForm] = useState(false);
+  const pathname = usePathname();
+  const loginHref = pathname && pathname !== "/login"
+    ? `/login?next=${encodeURIComponent(pathname)}`
+    : "/login";
 
-  const handleConnect = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tokenInput.trim()) return;
-    setStoredAccessToken(tokenInput.trim());
-    setTokenInput("");
-    setShowTokenForm(false);
-    onTokenChange?.();
-  };
+  useEffect(() => {
+    clearLegacyStoredToken();
+  }, []);
 
   return (
     <section
@@ -38,61 +37,42 @@ export function AuthBanner({
       <h2 className="mt-4 text-lg font-semibold text-slate-900">{title}</h2>
       <p className="mt-2 text-sm text-slate-600">{message}</p>
       <p className="mt-2 text-xs text-slate-500">
-        OpportunityOS strictly isolates personal data per authenticated user and never displays
-        mock or placeholder records.
+        OpportunityOS strictly isolates personal data per authenticated user using secure
+        server-side session cookies and never exposes tokens to browser storage.
       </p>
 
-      <div className="mt-6 flex flex-col items-center gap-3">
-        {!showTokenForm ? (
-          <button
-            type="button"
-            onClick={() => setShowTokenForm(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-          >
-            <KeyRound className="h-4 w-4" aria-hidden="true" />
-            Connect session token
-          </button>
-        ) : (
-          <form onSubmit={handleConnect} className="flex w-full max-w-md flex-col gap-2 sm:flex-row">
-            <label htmlFor="session-jwt" className="sr-only">
-              Bearer JWT session token
-            </label>
-            <input
-              id="session-jwt"
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Paste Supabase JWT access token"
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-            />
-            <button
-              type="submit"
-              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-            >
-              Save
-            </button>
-          </form>
-        )}
+      <div className="mt-6 flex justify-center">
+        <Link
+          href={loginHref}
+          className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-700"
+        >
+          <LogIn className="h-4 w-4" aria-hidden="true" />
+          Sign in
+        </Link>
       </div>
     </section>
   );
 }
 
 export function SessionTokenIndicator({ onCleared }: { onCleared?: () => void }) {
-  const token = getStoredAccessToken();
-  if (!token) return null;
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleLogout = async () => {
+    setSigningOut(true);
+    await logoutSession();
+    setSigningOut(false);
+    onCleared?.();
+  };
 
   return (
     <button
       type="button"
-      onClick={() => {
-        clearStoredAccessToken();
-        onCleared?.();
-      }}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+      disabled={signingOut}
+      onClick={() => void handleLogout()}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60"
     >
       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-      Disconnect token
+      {signingOut ? "Signing out..." : "Sign out"}
     </button>
   );
 }
