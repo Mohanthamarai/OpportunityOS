@@ -183,6 +183,39 @@ function LoginForm() {
                   ? "Create account"
                   : "Send reset link"}
           </button>
+          {mode === "login" ? (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                setLoading(true);
+                setError(null);
+                setNotice(null);
+                try {
+                  const res = await fetch("/api/auth/guest", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                  });
+                  if (!res.ok) {
+                    const body = (await res.json().catch(() => ({}))) as { detail?: string };
+                    setError(body.detail ?? "Unable to start guest session.");
+                    return;
+                  }
+                  router.replace(nextPath);
+                  router.refresh();
+                } catch {
+                  setError("Unable to reach the authentication service.");
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              Continue as guest (save without email)
+            </button>
+          ) : null}
         </form>
 
         <div className="mt-6 flex flex-col gap-2 border-t border-slate-100 pt-4 text-center text-xs text-slate-600">

@@ -63,15 +63,23 @@ async function proxyToFastApi(
     return unauth;
   }
 
-  // Email confirmation policy: organizer submissions require confirmed email
-  // verified directly against Supabase Auth (never a browser-supplied flag).
+  // Anonymous guest sessions can never access admin routes.
+  if (backendPath.startsWith("/api/v1/admin/") && userData.user.is_anonymous === true) {
+    return NextResponse.json(
+      { detail: "A permanent account is required for administrative access." },
+      { status: 403, headers: getNoStoreHeaders() },
+    );
+  }
+
+  // Email confirmation policy: organizer submissions require a confirmed,
+  // non-anonymous permanent account verified directly against Supabase Auth.
   if (
     backendPath.startsWith("/api/v1/organizer/") &&
     UNSAFE_METHODS.has(request.method.toUpperCase()) &&
-    !userData.user.email_confirmed_at
+    (userData.user.is_anonymous === true || !userData.user.email_confirmed_at)
   ) {
     return NextResponse.json(
-      { detail: "Email confirmation is required before submitting opportunities." },
+      { detail: "A confirmed permanent account is required before submitting opportunities." },
       { status: 403, headers: getNoStoreHeaders() },
     );
   }

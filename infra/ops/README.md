@@ -51,3 +51,18 @@ Configure alerts in your chosen hosting/observability platform once selected:
 - Source circuit-breaker state `open` > 1 hour (visible in `/admin/health` & `/admin/sources`).
 - Disk usage > 80% on local backup/volume mounts.
 - Elevated `401`/`403` spikes on `/api/auth/*` and `/api/bff/admin/*`.
+
+## 6. Backup Authenticity & Immutability
+SHA-256 sidecar checksums detect accidental corruption or independent modification of a `.dump` file, but do **not** prevent replacement of both the archive and its `.sha256` file by an attacker with write access. Production backup storage must enforce:
+- Restricted write-only IAM credentials for backup upload jobs.
+- Bucket versioning enabled.
+- Immutable retention / Object Lock (WORM) policy matching the retention window.
+
+## 7. Supabase Anonymous Guest Sessions & Abuse Protection (Phase 8.3.3.5)
+To preserve **Confirm Email ON** globally while allowing frictionless guest saves:
+- Enable **Confirm email** in Supabase Auth.
+- Enable **Anonymous sign-ins** in Supabase Auth (`POST /api/auth/guest` calls `signInAnonymously()`).
+- Enable **Cloudflare Turnstile / CAPTCHA** in Supabase Auth before public launch; `POST /api/auth/guest` forwards `captchaToken` cleanly.
+- Guest sessions convert in place via `POST /api/auth/convert` (`supabase.auth.updateUser({ email, password })`), preserving `user.id` and saved data while remaining anonymous until email confirmation finishes.
+- FastAPI (`verify_email_confirmed_with_supabase()`) and the Next.js BFF both enforce `is_anonymous === false` **and** non-empty `email_confirmed_at` for organizer submissions, and anonymous sessions are forced to `role = "user"` (blocked from `admin/*`).
+- Schedule abandoned-account cleanup periodically using [cleanup_anonymous_users.sql](cleanup_anonymous_users.sql) (dry-run query first).

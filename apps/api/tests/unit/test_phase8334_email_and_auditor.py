@@ -146,7 +146,26 @@ async def test_email_confirmation_supabase_auth_cases():
             )
         assert exc.value.status_code == 401
 
-    # 7. Non-HTTPS SUPABASE_URL rejected in production/staging
+    # 7. Anonymous user MUST return False even if email & email_confirmed_at are populated
+    with _mock_httpx_get(
+        httpx.Response(
+            200,
+            json={
+                "id": uid,
+                "email": "guest@example.org",
+                "email_confirmed_at": "2026-12-01T10:00:00Z",
+                "is_anonymous": True,
+            },
+        )
+    ):
+        assert (
+            await verify_email_confirmed_with_supabase(
+                access_token=tok, expected_user_id=uid, settings=settings
+            )
+            is False
+        )
+
+    # 8. Non-HTTPS SUPABASE_URL rejected in production/staging
     insecure_settings = _settings(
         app_env="production",
         supabase_url="http://insecure.supabase.co",
@@ -310,3 +329,25 @@ async def test_auditor_read_only_permission_matrix(db_session: AsyncSession):
                 headers=aud_hdr,
             )
         ).status_code in {403, 404}
+
+
+async def test_anonymous_session_never_receives_privileged_role(db_session: AsyncSession):
+    anon_id = "ffffffff-ffff-4fff-8fff-ffffffff0005"
+    # Even if a stale privileged DB row existed, an anonymous JWT MUST stay 'user'.
+    db_session.add(User(id=anon_id, email="anon-stale@example.org", role="admin"))
+    await db_session.commit()
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: _settings()
+
+    async def override_db():
+        yield db_session
+
+    app.dependency_overrides[get_db_session] = override_db
+
+    anon_hdr = {"Authorization": f"Bearer {_token(anon_id, extra={'is_anonymous': True})}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        me = await client.get("/api/v1/me", headers=anon_hdr)
+        assert me.status_code == 200
+        assert me.json()["role"] == "user"
+        assert (await client.get("/api/v1/admin/overview", headers=anon_hdr)).status_code == 403

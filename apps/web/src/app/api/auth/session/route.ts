@@ -41,11 +41,12 @@ export async function GET(request: NextRequest) {
   }
 
   // Obtain authoritative display role ONLY from FastAPI (PostgreSQL users.role).
-  // Never read JWT app_metadata.role or user_metadata for role display or authorization.
-  let authoritativeRole: string | null = null;
+  // Anonymous guest sessions always have role='user' and never query privileged roles.
+  const isAnonymous = data.user.is_anonymous === true;
+  let authoritativeRole: string | null = isAnonymous ? "user" : null;
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
-  if (accessToken) {
+  if (!isAnonymous && accessToken) {
     try {
       const meResp = await fetch(`${getInternalApiBase()}/api/v1/me`, {
         method: "GET",
@@ -68,10 +69,12 @@ export async function GET(request: NextRequest) {
     {
       authenticated: true,
       configured: true,
+      is_anonymous: isAnonymous,
       user: {
         id: data.user.id,
         email: data.user.email ?? null,
         email_confirmed: Boolean(data.user.email_confirmed_at),
+        is_anonymous: isAnonymous,
         role: authoritativeRole,
       },
     },

@@ -34,6 +34,7 @@ class AuthenticatedPrincipal:
     raw_claims: dict
     email_confirmed: bool = False
     access_token: str | None = None
+    is_anonymous: bool = False
 
 
 def _get_jwks_client(jwks_url: str, lifespan_seconds: int) -> PyJWKClient:
@@ -198,6 +199,7 @@ def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipa
         raw_claims=claims,
         email_confirmed=False,
         access_token=token,
+        is_anonymous=claims.get("is_anonymous") is True,
     )
 
 
@@ -297,6 +299,9 @@ async def verify_email_confirmed_with_supabase(
             detail="Authentication user identity mismatch.",
         )
 
+    if user_data.get("is_anonymous") is True:
+        return False
+
     email = user_data.get("email")
     confirmed_at = user_data.get("email_confirmed_at")
     return bool(
@@ -318,7 +323,10 @@ async def get_current_user(
             detail="Authentication credentials were not provided.",
         )
     identity = decode_supabase_jwt(credentials.credentials, settings)
-    role = await resolve_user_role(identity.user_id, session)
+    # Anonymous guest sessions can never hold privileged roles.
+    role: UserRole = (
+        "user" if identity.is_anonymous else await resolve_user_role(identity.user_id, session)
+    )
     return AuthenticatedPrincipal(
         user_id=identity.user_id,
         email=identity.email,
@@ -326,6 +334,7 @@ async def get_current_user(
         raw_claims=identity.raw_claims,
         email_confirmed=False,
         access_token=identity.access_token,
+        is_anonymous=identity.is_anonymous,
     )
 
 

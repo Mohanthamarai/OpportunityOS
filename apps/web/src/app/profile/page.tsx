@@ -52,12 +52,29 @@ export default function ProfilePage() {
   const [preferredCategories, setPreferredCategories] = useState<string[]>([]);
   const [preferredFormats, setPreferredFormats] = useState<OpportunityFormat[]>([]);
 
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [convertEmail, setConvertEmail] = useState("");
+  const [convertPassword, setConvertPassword] = useState("");
+  const [converting, setConverting] = useState(false);
+  const [convertMsg, setConvertMsg] = useState<string | null>(null);
+  const [convertError, setConvertError] = useState<string | null>(null);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     setAuthRequired(false);
 
-    const [profileRes, catRes] = await Promise.all([fetchMyProfile(), fetchCategories()]);
+    const [profileRes, catRes, sessRes] = await Promise.all([
+      fetchMyProfile(),
+      fetchCategories(),
+      fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" }).catch(
+        () => null,
+      ),
+    ]);
+    if (sessRes && sessRes.ok) {
+      const sess = (await sessRes.json().catch(() => ({}))) as { is_anonymous?: boolean };
+      setIsAnonymous(sess.is_anonymous === true);
+    }
     if (catRes.ok) {
       setCategories(Array.isArray(catRes.data) ? catRes.data : []);
     }
@@ -177,6 +194,99 @@ export default function ProfilePage() {
         <Lock className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
         <span>Profiles are strictly private and are never exposed on public endpoints.</span>
       </div>
+
+      {isAnonymous ? (
+        <section
+          aria-live="polite"
+          className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950"
+        >
+          <div>
+            <h2 className="text-sm font-semibold text-amber-900">
+              You are using a temporary guest account
+            </h2>
+            <p className="mt-1 text-amber-800">
+              Link an email and password to keep your saved opportunities and collections across
+              devices. Signing out or clearing cookies without linking will lose access to guest
+              data. Your email must be confirmed before submitting organizer opportunities.
+            </p>
+          </div>
+          {convertError ? (
+            <p role="alert" className="font-medium text-rose-700">
+              {convertError}
+            </p>
+          ) : null}
+          {convertMsg ? (
+            <p role="status" className="font-medium text-emerald-800">
+              {convertMsg}
+            </p>
+          ) : null}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setConverting(true);
+              setConvertError(null);
+              setConvertMsg(null);
+              try {
+                const res = await fetch("/api/auth/convert", {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ email: convertEmail, password: convertPassword }),
+                });
+                const body = (await res.json().catch(() => ({}))) as {
+                  detail?: string;
+                  email_confirmation_required?: boolean;
+                };
+                if (!res.ok) {
+                  setConvertError(body.detail ?? "Unable to link account.");
+                  return;
+                }
+                setConvertPassword("");
+                setConvertMsg(
+                  body.email_confirmation_required
+                    ? "Check your email to confirm your address and complete account upgrade."
+                    : "Your account is now permanent.",
+                );
+                if (!body.email_confirmation_required) {
+                  setIsAnonymous(false);
+                }
+              } catch {
+                setConvertError("Unable to reach the authentication service.");
+              } finally {
+                setConverting(false);
+              }
+            }}
+            className="grid gap-2 sm:grid-cols-3"
+          >
+            <input
+              type="email"
+              required
+              value={convertEmail}
+              onChange={(e) => setConvertEmail(e.target.value)}
+              placeholder="you@example.org"
+              aria-label="Email address to link"
+              className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-600"
+            />
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={convertPassword}
+              onChange={(e) => setConvertPassword(e.target.value)}
+              placeholder="New password (min 8 chars)"
+              aria-label="New password"
+              className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-brand-600"
+            />
+            <button
+              type="submit"
+              disabled={converting}
+              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60"
+            >
+              {converting ? "Linking..." : "Make account permanent"}
+            </button>
+          </form>
+        </section>
+      ) : null}
 
       {error ? (
         <div

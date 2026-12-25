@@ -245,7 +245,8 @@ export default function SubmitOpportunityPage() {
       {!authenticated ? (
         <AuthBanner
           title="Sign in to submit an opportunity"
-          message="Sign in with your OpportunityOS account to submit official opportunities and track your private submissions."
+          message="A confirmed permanent OpportunityOS account is required to submit official opportunities for review."
+          allowGuest={false}
         />
       ) : (
         <form
