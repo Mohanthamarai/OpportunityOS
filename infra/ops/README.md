@@ -65,4 +65,15 @@ To preserve **Confirm Email ON** globally while allowing frictionless guest save
 - Enable **Cloudflare Turnstile / CAPTCHA** in Supabase Auth before public launch; `POST /api/auth/guest` forwards `captchaToken` cleanly.
 - Guest sessions convert in place via `POST /api/auth/convert` (`supabase.auth.updateUser({ email, password })`), preserving `user.id` and saved data while remaining anonymous until email confirmation finishes.
 - FastAPI (`verify_email_confirmed_with_supabase()`) and the Next.js BFF both enforce `is_anonymous === false` **and** non-empty `email_confirmed_at` for organizer submissions, and anonymous sessions are forced to `role = "user"` (blocked from `admin/*`).
-- Schedule abandoned-account cleanup periodically using [cleanup_anonymous_users.sql](cleanup_anonymous_users.sql) (dry-run query first).
+- Schedule abandoned-account cleanup periodically (dry-run first, adjust retention window as approved):
+  ```sql
+  -- Dry run:
+  SELECT count(*) AS abandoned_anonymous_users
+  FROM auth.users
+  WHERE is_anonymous = true
+    AND COALESCE(last_sign_in_at, created_at) < now() - interval '90 days';
+  -- Execute only after review:
+  -- DELETE FROM auth.users
+  -- WHERE is_anonymous = true
+  --   AND COALESCE(last_sign_in_at, created_at) < now() - interval '90 days';
+  ```
