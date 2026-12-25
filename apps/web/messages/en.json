@@ -8,20 +8,119 @@
     "discover": "Discover",
     "categories": "Categories",
     "saved": "Saved",
-    "applications": "Applications",
+    "applications": "My Applications",
     "calendar": "Calendar",
     "notifications": "Notifications",
     "profile": "Profile",
-    "admin": "Admin"
+    "admin": "Admin",
+    "verifiedOnly": "Verified Only",
+    "openMenu": "Open navigation menu",
+    "closeMenu": "Close navigation menu",
+    "homeAria": "OpportunityOS home",
+    "primaryNavAria": "Primary navigation",
+    "mobileNavAria": "Mobile navigation",
+    "languageLabel": "Interface language"
   },
   "common": {
     "notSpecified": "Not specified",
     "loading": "Loading…",
     "retry": "Retry",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "apply": "Apply",
+    "clearFilters": "Clear filters",
     "originalLanguage": "Original language",
     "translatedFrom": "Translated match",
     "showOriginal": "Original",
     "free": "Free (0)",
-    "unknownDeadline": "Deadline not specified"
+    "unknownDeadline": "Deadline not specified",
+    "noResults": "No results found."
+  },
+  "status": {
+    "verified": "Verified",
+    "open": "Open",
+    "closingSoon": "Closing soon",
+    "closed": "Closed",
+    "postponed": "Postponed",
+    "cancelled": "Cancelled",
+    "withdrawn": "Withdrawn",
+    "archived": "Archived",
+    "deadlinePassed": "Deadline passed",
+    "deadlineNotSpecified": "Deadline not specified"
+  },
+  "discover": {
+    "title": "Discover Verified Opportunities",
+    "subtitle": "Search hackathons, scholarships, internships, fellowships, grants, and more.",
+    "searchPlaceholder": "Search opportunities by keyword…",
+    "filterCategory": "Category",
+    "filterCountry": "Host country",
+    "filterEligibleCountry": "Eligible in country",
+    "filterFormat": "Format",
+    "filterFee": "Fee",
+    "sortBy": "Sort by",
+    "emptyTitle": "No matching opportunities",
+    "emptyBody": "Try clearing filters or broadening your search keyword."
+  },
+  "categories": {
+    "title": "Opportunity Categories",
+    "subtitle": "Browse verified listings across all 15 canonical categories.",
+    "opportunitiesCount": "opportunities"
+  },
+  "detail": {
+    "backToDiscovery": "Back to discovery",
+    "overview": "Overview",
+    "eligibility": "Eligibility",
+    "dates": "Important dates",
+    "fees": "Fees",
+    "benefits": "Prizes, grants, stipends & benefits",
+    "location": "Location & format",
+    "process": "Application process",
+    "documents": "Required documents",
+    "organizer": "Organizer information",
+    "officialLink": "Official application link",
+    "verification": "Verification & source information",
+    "lastUpdated": "Last updated",
+    "eligibleCountries": "Eligible applicant countries",
+    "excludedCountries": "Excluded applicant countries"
+  },
+  "saved": {
+    "title": "Saved Opportunities",
+    "emptyTitle": "No saved opportunities yet",
+    "collectionsTitle": "Collections"
+  },
+  "applications": {
+    "title": "My Applications",
+    "emptyTitle": "No tracked applications yet",
+    "statusHistory": "Status history"
+  },
+  "calendar": {
+    "title": "Opportunity Calendar",
+    "emptyTitle": "No upcoming dates"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "markAllRead": "Mark all as read",
+    "emptyTitle": "You are all caught up"
+  },
+  "profile": {
+    "title": "Profile & Preferences",
+    "timezone": "Timezone",
+    "preferredLanguages": "Preferred opportunity languages",
+    "saveChanges": "Save changes"
+  },
+  "auth": {
+    "signInRequired": "Sign in required",
+    "signInPrompt": "Please sign in to access your personal workspace."
+  },
+  "pagination": {
+    "previous": "Previous",
+    "next": "Next",
+    "showing": "Showing"
+  },
+  "errors": {
+    "loadFailed": "Unable to load data. Please try again.",
+    "invalidLocale": "Unsupported language selected. Falling back to English.",
+    "networkError": "Unable to reach the OpportunityOS API."
   }
 }

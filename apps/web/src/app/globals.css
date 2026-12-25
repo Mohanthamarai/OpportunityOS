@@ -8,4 +8,15 @@
 
 body {
   @apply bg-slate-50 text-slate-900 antialiased;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Noto Sans Tamil",
+    "Latha",
+    "Nirmala UI",
+    "Noto Sans Devanagari",
+    "Mangal",
+    sans-serif;
 }

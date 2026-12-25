@@ -8,20 +8,119 @@
     "discover": "खोजें",
     "categories": "श्रेणियाँ",
     "saved": "सहेजे गए",
-    "applications": "आवेदन",
+    "applications": "मेरे आवेदन",
     "calendar": "कैलेंडर",
     "notifications": "सूचनाएँ",
     "profile": "प्रोफ़ाइल",
-    "admin": "प्रशासन"
+    "admin": "प्रशासन",
+    "verifiedOnly": "केवल सत्यापित",
+    "openMenu": "नेविगेशन मेनू खोलें",
+    "closeMenu": "नेविगेशन मेनू बंद करें",
+    "homeAria": "OpportunityOS होम",
+    "primaryNavAria": "मुख्य नेविगेशन",
+    "mobileNavAria": "मोबाइल नेविगेशन",
+    "languageLabel": "इंटरफ़ेस भाषा"
   },
   "common": {
     "notSpecified": "निर्दिष्ट नहीं",
     "loading": "लोड हो रहा है…",
     "retry": "पुनः प्रयास करें",
+    "save": "सहेजें",
+    "cancel": "रद्द करें",
+    "delete": "हटाएँ",
+    "apply": "आवेदन करें",
+    "clearFilters": "फ़िल्टर साफ़ करें",
     "originalLanguage": "मूल भाषा",
     "translatedFrom": "अनुवादित मिलान",
     "showOriginal": "मूल",
     "free": "निःशुल्क (0)",
-    "unknownDeadline": "अंतिम तिथि निर्दिष्ट नहीं"
+    "unknownDeadline": "अंतिम तिथि निर्दिष्ट नहीं",
+    "noResults": "कोई परिणाम नहीं मिला।"
+  },
+  "status": {
+    "verified": "सत्यापित",
+    "open": "खुला है",
+    "closingSoon": "जल्द बंद होगा",
+    "closed": "बंद",
+    "postponed": "स्थगित",
+    "cancelled": "रद्द",
+    "withdrawn": "वापस लिया गया",
+    "archived": "संग्रहीत",
+    "deadlinePassed": "अंतिम तिथि समाप्त",
+    "deadlineNotSpecified": "अंतिम तिथि निर्दिष्ट नहीं"
+  },
+  "discover": {
+    "title": "सत्यापित अवसर खोजें",
+    "subtitle": "हैकाथॉन, छात्रवृत्ति, इंटर्नशिप, फ़ेलोशिप, अनुदान और बहुत कुछ खोजें।",
+    "searchPlaceholder": "कीवर्ड से अवसर खोजें…",
+    "filterCategory": "श्रेणी",
+    "filterCountry": "मेज़बान देश",
+    "filterEligibleCountry": "पात्र देश",
+    "filterFormat": "प्रारूप",
+    "filterFee": "शुल्क",
+    "sortBy": "क्रमबद्ध करें",
+    "emptyTitle": "कोई मिलता अवसर नहीं मिला",
+    "emptyBody": "फ़िल्टर साफ़ करें या खोज शब्द बदलें।"
+  },
+  "categories": {
+    "title": "अवसर श्रेणियाँ",
+    "subtitle": "सभी 15 प्रमुख श्रेणियों में सत्यापित सूचियाँ देखें।",
+    "opportunitiesCount": "अवसर"
+  },
+  "detail": {
+    "backToDiscovery": "खोज पृष्ठ पर वापस जाएँ",
+    "overview": "सारांश",
+    "eligibility": "पात्रता",
+    "dates": "महत्वपूर्ण तिथियाँ",
+    "fees": "शुल्क",
+    "benefits": "पुरस्कार, अनुदान और लाभ",
+    "location": "स्थान और प्रारूप",
+    "process": "आवेदन प्रक्रिया",
+    "documents": "आवश्यक दस्तावेज़",
+    "organizer": "आयोजक की जानकारी",
+    "officialLink": "आधिकारिक आवेदन लिंक",
+    "verification": "सत्यापन और स्रोत जानकारी",
+    "lastUpdated": "अंतिम अपडेट",
+    "eligibleCountries": "पात्र आवेदक देश",
+    "excludedCountries": "बहिष्कृत देश"
+  },
+  "saved": {
+    "title": "सहेजे गए अवसर",
+    "emptyTitle": "अभी कोई अवसर सहेजा नहीं गया है",
+    "collectionsTitle": "संग्रह"
+  },
+  "applications": {
+    "title": "मेरे आवेदन",
+    "emptyTitle": "अभी कोई आवेदन ट्रैक नहीं किया गया है",
+    "statusHistory": "स्थिति इतिहास"
+  },
+  "calendar": {
+    "title": "अवसर कैलेंडर",
+    "emptyTitle": "कोई आगामी तिथि नहीं"
+  },
+  "notifications": {
+    "title": "सूचनाएँ",
+    "markAllRead": "सभी को पढ़ा हुआ चिह्नित करें",
+    "emptyTitle": "कोई नई सूचना नहीं है"
+  },
+  "profile": {
+    "title": "प्रोफ़ाइल और प्राथमिकताएँ",
+    "timezone": "समय क्षेत्र",
+    "preferredLanguages": "पसंदीदा अवसर भाषाएँ",
+    "saveChanges": "परिवर्तन सहेजें"
+  },
+  "auth": {
+    "signInRequired": "साइन इन आवश्यक है",
+    "signInPrompt": "अपने निजी कार्यक्षेत्र के लिए कृपया साइन इन करें।"
+  },
+  "pagination": {
+    "previous": "पिछला",
+    "next": "अगला",
+    "showing": "दिखा रहा है"
+  },
+  "errors": {
+    "loadFailed": "डेटा लोड करने में असमर्थ। कृपया पुनः प्रयास करें।",
+    "invalidLocale": "असमर्थित भाषा। अंग्रेज़ी का उपयोग किया जा रहा है।",
+    "networkError": "OpportunityOS API से संपर्क नहीं हो सका।"
   }
 }
