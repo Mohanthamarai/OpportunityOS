@@ -17,6 +17,14 @@ ORG_USER = AuthenticatedPrincipal(
     email="org@example.org",
     role="user",
     raw_claims={},
+    email_confirmed=True,
+)
+UNCONFIRMED_ORG_USER = AuthenticatedPrincipal(
+    user_id="55555555-5555-4555-8555-55555555eeee",
+    email="unconfirmed@example.org",
+    role="user",
+    raw_claims={},
+    email_confirmed=False,
 )
 OTHER_USER = AuthenticatedPrincipal(
     user_id="22222222-2222-4222-8222-22222222bbbb",
@@ -71,6 +79,21 @@ def _make_app(db_session: AsyncSession, principal: AuthenticatedPrincipal):
     app.dependency_overrides[get_db_session] = override_db
     app.dependency_overrides[get_current_user] = override_user
     return app
+
+
+async def test_organizer_submission_requires_confirmed_email(db_session: AsyncSession):
+    app = _make_app(db_session, UNCONFIRMED_ORG_USER)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/organizer/submissions",
+            json={
+                "organization_name": "Unconfirmed Org",
+                "title": "Blocked Hackathon 2027",
+                "official_url": "https://unconfirmed.example.org/hack",
+            },
+        )
+        assert resp.status_code == 403
+        assert "confirmation" in resp.json()["detail"].lower()
 
 
 async def test_organizer_submission_untrusted_intake_ssrf_rbac_and_identity_separation(

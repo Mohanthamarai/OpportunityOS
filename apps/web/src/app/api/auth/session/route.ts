@@ -1,13 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { getNoStoreHeaders } from "@/lib/supabase/security";
+import {
+  getInternalApiBase,
+  getNoStoreHeaders,
+  resolveValidatedAppOrigin,
+} from "@/lib/supabase/security";
 import {
   clearSupabaseCookiesOnResponse,
   createSupabaseMiddlewareClient,
-  extractSafeRole,
 } from "@/lib/supabase/server";
 
 export async function GET(request: NextRequest) {
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+
   const cookieCarrier = NextResponse.next();
   const supabase = createSupabaseMiddlewareClient(request, cookieCarrier);
   if (!supabase) {
@@ -29,6 +40,30 @@ export async function GET(request: NextRequest) {
     return unauth;
   }
 
+  // Obtain authoritative display role ONLY from FastAPI (PostgreSQL users.role).
+  // Never read JWT app_metadata.role or user_metadata for role display or authorization.
+  let authoritativeRole: string | null = null;
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (accessToken) {
+    try {
+      const meResp = await fetch(`${getInternalApiBase()}/api/v1/me`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (meResp.ok) {
+        const me = (await meResp.json()) as { role?: unknown };
+        if (typeof me.role === "string") {
+          authoritativeRole = me.role;
+        }
+      }
+    } catch {
+      authoritativeRole = null;
+    }
+  }
+
   const response = NextResponse.json(
     {
       authenticated: true,
@@ -36,7 +71,8 @@ export async function GET(request: NextRequest) {
       user: {
         id: data.user.id,
         email: data.user.email ?? null,
-        role: extractSafeRole(data.user),
+        email_confirmed: Boolean(data.user.email_confirmed_at),
+        role: authoritativeRole,
       },
     },
     { status: 200, headers: getNoStoreHeaders() },

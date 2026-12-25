@@ -1,15 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
-  getAppOrigin,
   getNoStoreHeaders,
+  resolveValidatedAppOrigin,
   verifySameOriginMutation,
 } from "@/lib/supabase/security";
-import { createSupabaseMiddlewareClient, extractSafeRole } from "@/lib/supabase/server";
+import { createSupabaseMiddlewareClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
-  const appOrigin = getAppOrigin(request.url);
-  const csrf = verifySameOriginMutation("POST", request.headers, appOrigin);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+  const csrf = verifySameOriginMutation("POST", request.headers, originRes.origin);
   if (!csrf.ok) {
     return NextResponse.json(
       { detail: csrf.reason },
@@ -36,8 +42,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const response = NextResponse.json({ ok: true }, { headers: getNoStoreHeaders() });
-  const supabase = createSupabaseMiddlewareClient(request, response);
+  const cookieCarrier = NextResponse.next();
+  const supabase = createSupabaseMiddlewareClient(request, cookieCarrier);
   if (!supabase) {
     return NextResponse.json(
       { detail: "Authentication service is not configured." },
@@ -53,18 +59,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Role is NOT derived from JWT metadata; clients read authoritative DB role from /api/auth/session or /api/bff/me.
   const finalResponse = NextResponse.json(
     {
       authenticated: true,
       user: {
         id: data.user.id,
         email: data.user.email ?? null,
-        role: extractSafeRole(data.user),
+        email_confirmed: Boolean(data.user.email_confirmed_at),
       },
     },
     { status: 200, headers: getNoStoreHeaders() },
   );
-  for (const cookie of response.cookies.getAll()) {
+  for (const cookie of cookieCarrier.cookies.getAll()) {
     finalResponse.cookies.set(cookie);
   }
   return finalResponse;

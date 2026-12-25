@@ -4,9 +4,9 @@ import type { NextRequest, NextResponse } from "next/server";
 
 import {
   fromExternalCookieName,
-  getAppOrigin,
   getCookiePrefix,
   hardenCookieOptions,
+  resolveValidatedAppOrigin,
   toExternalCookieName,
 } from "./security";
 
@@ -29,7 +29,9 @@ export async function createSupabaseServerClient(appOriginInput?: string) {
   const cfg = getSupabaseConfig();
   if (!cfg) return null;
 
-  const appOrigin = getAppOrigin(appOriginInput);
+  const originRes = resolveValidatedAppOrigin(appOriginInput);
+  if (!originRes.ok) return null;
+  const appOrigin = originRes.origin;
   const prefix = getCookiePrefix(appOrigin);
   const cookieStore = await cookies();
 
@@ -62,7 +64,9 @@ export function createSupabaseMiddlewareClient(request: NextRequest, response: N
   const cfg = getSupabaseConfig();
   if (!cfg) return null;
 
-  const appOrigin = getAppOrigin(request.url);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) return null;
+  const appOrigin = originRes.origin;
   const prefix = getCookiePrefix(appOrigin);
 
   return createServerClient(cfg.url, cfg.publishableKey, {
@@ -89,7 +93,9 @@ export function clearSupabaseCookiesOnResponse(
   request: NextRequest,
   response: NextResponse,
 ): void {
-  const appOrigin = getAppOrigin(request.url);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) return;
+  const appOrigin = originRes.origin;
   const prefix = getCookiePrefix(appOrigin);
   const baseHardened = hardenCookieOptions({ maxAge: 0 }, appOrigin);
 
@@ -99,12 +105,4 @@ export function clearSupabaseCookiesOnResponse(
       response.cookies.set(cookie.name, "", baseHardened);
     }
   }
-}
-
-export function extractSafeRole(user: { app_metadata?: Record<string, unknown> } | null): string {
-  const role = user?.app_metadata?.role;
-  if (typeof role === "string" && ["user", "auditor", "reviewer", "admin"].includes(role)) {
-    return role;
-  }
-  return "user";
 }

@@ -10,19 +10,58 @@ export interface HardenedCookieOptions {
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const ALLOWED_BFF_PREFIXES = ["me", "organizer", "admin"];
 
-export function getAppOrigin(fallbackUrl?: string): string {
+export type AppOriginResult =
+  | { ok: true; origin: string; isHttpsProd: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Validate APP_ORIGIN strictly in production without ever falling back to
+ * request-controlled Host headers.
+ */
+export function resolveValidatedAppOrigin(fallbackUrl?: string): AppOriginResult {
+  const isProd = process.env.NODE_ENV === "production";
   const configured = process.env.APP_ORIGIN?.trim();
+
   if (configured) {
-    return configured.replace(/\/$/, "");
+    const trimmed = configured.replace(/\/$/, "");
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { ok: false, error: "APP_ORIGIN is malformed." };
+    }
+    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+      return { ok: false, error: "APP_ORIGIN must be a bare origin without path, query, or userinfo." };
+    }
+    if (isProd && parsed.protocol !== "https:") {
+      return { ok: false, error: "APP_ORIGIN must use HTTPS in production." };
+    }
+    if (!["https:", "http:"].includes(parsed.protocol)) {
+      return { ok: false, error: "APP_ORIGIN must use HTTP or HTTPS." };
+    }
+    return { ok: true, origin: parsed.origin, isHttpsProd: isProd && parsed.protocol === "https:" };
   }
+
+  if (isProd) {
+    return { ok: false, error: "APP_ORIGIN must be explicitly configured in production." };
+  }
+
   if (fallbackUrl) {
     try {
-      return new URL(fallbackUrl).origin;
+      return { ok: true, origin: new URL(fallbackUrl).origin, isHttpsProd: false };
     } catch {
-      // fall through to localhost default
+      // fall through to localhost default in development/test
     }
   }
-  return "http://localhost:3000";
+  return { ok: true, origin: "http://localhost:3000", isHttpsProd: false };
+}
+
+export function getAppOrigin(fallbackUrl?: string): string {
+  const res = resolveValidatedAppOrigin(fallbackUrl);
+  if (!res.ok) {
+    throw new Error(res.error);
+  }
+  return res.origin;
 }
 
 export function isHttpsProduction(appOrigin: string): boolean {
@@ -144,6 +183,28 @@ export function resolveAllowedBffPath(segments: string[] | undefined): string | 
   const root = decoded[0];
   if (!ALLOWED_BFF_PREFIXES.includes(root)) return null;
   return `/api/v1/${decoded.map((s) => encodeURIComponent(s)).join("/")}`;
+}
+
+/**
+ * Only forward a client IP when the deployment explicitly confirms its edge proxy
+ * overwrites/sanitizes ingress headers (TRUST_INCOMING_PROXY_HEADERS=true).
+ * Never blindly forward arbitrary browser-supplied X-Forwarded-For values.
+ */
+export function extractTrustedClientIp(headers: Headers): string | null {
+  if (process.env.TRUST_INCOMING_PROXY_HEADERS !== "true") {
+    return null;
+  }
+  const realIp = headers.get("x-real-ip")?.trim();
+  if (realIp && /^[0-9a-fA-F:.]{3,45}$/.test(realIp)) {
+    return realIp;
+  }
+  const xff = headers.get("x-forwarded-for");
+  if (!xff) return null;
+  const hops = xff
+    .split(",")
+    .map((h) => h.trim())
+    .filter((h) => /^[0-9a-fA-F:.]{3,45}$/.test(h));
+  return hops.length > 0 ? hops[hops.length - 1] : null;
 }
 
 export function getInternalApiBase(): string {

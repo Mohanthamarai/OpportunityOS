@@ -27,6 +27,7 @@ from opportunityos.core.security import (
     get_current_user,
     require_admin,
     require_auditor,
+    require_confirmed_email,
     require_reviewer,
 )
 from opportunityos.core.ssrf import SSRFError, is_blocked_ip, validate_url_syntax
@@ -290,7 +291,7 @@ async def _ensure_organizer_source(session: AsyncSession, is_verified_org: bool)
 async def create_submission(
     request: Request,
     body: OrganizerSubmissionCreateIn,
-    principal: AuthenticatedPrincipal = Depends(get_current_user),
+    principal: AuthenticatedPrincipal = Depends(require_confirmed_email),
     session: AsyncSession = Depends(get_db_session),
 ) -> OrganizerSubmissionOut:
     client_ip = _resolve_client_ip(request, get_settings())

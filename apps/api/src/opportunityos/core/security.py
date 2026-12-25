@@ -1,15 +1,22 @@
 from dataclasses import dataclass
 from threading import Lock
 from typing import Literal
+from uuid import UUID
 
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient, PyJWKClientError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from opportunityos.core.config import Settings, get_settings
+from opportunityos.db.models import User
+from opportunityos.db.session import get_db_session
 
 UserRole = Literal["user", "auditor", "reviewer", "admin"]
+_ALLOWED_ROLES = frozenset({"user", "auditor", "reviewer", "admin"})
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 _ALLOWED_ASYMMETRIC_ALGS = frozenset({"ES256", "RS256"})
@@ -24,6 +31,7 @@ class AuthenticatedPrincipal:
     email: str | None
     role: UserRole
     raw_claims: dict
+    email_confirmed: bool = False
 
 
 def _get_jwks_client(jwks_url: str, lifespan_seconds: int) -> PyJWKClient:
@@ -48,12 +56,15 @@ def clear_jwks_cache() -> None:
         _jwks_clients.clear()
 
 
-def _extract_role(claims: dict) -> UserRole:
-    app_metadata = claims.get("app_metadata") or {}
-    role = app_metadata.get("role") or claims.get("user_role") or "user"
-    if role in {"user", "auditor", "reviewer", "admin"}:
-        return role
-    return "user"
+def _extract_email_confirmed(claims: dict) -> bool:
+    """Read email confirmation only from top-level verified JWT claims.
+
+    NEVER trusts client-editable ``user_metadata`` or browser-supplied flags.
+    """
+    if claims.get("email_verified") is True:
+        return True
+    confirmed_at = claims.get("email_confirmed_at")
+    return isinstance(confirmed_at, str) and bool(confirmed_at.strip())
 
 
 def _resolve_verification_mode(settings: Settings) -> tuple[Literal["jwks", "hs256"], list[str]]:
@@ -110,6 +121,12 @@ def _reject_unexpected_header_alg(token: str, allowed_algs: list[str]) -> str:
 
 
 def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipal:
+    """Validate JWT cryptographically to establish identity ONLY.
+
+    Authorization roles are NOT read from JWT metadata (``app_metadata.role``,
+    ``user_role``, or ``user_metadata``). Callers must resolve roles from
+    PostgreSQL ``users.role`` via ``resolve_user_role()`` / ``get_current_user()``.
+    """
     mode, allowed_algs = _resolve_verification_mode(settings)
     _reject_unexpected_header_alg(token, allowed_algs)
 
@@ -117,7 +134,10 @@ def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipa
     if settings.app_env in {"production", "staging"} and not issuer:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="JWT issuer (SUPABASE_URL or SUPABASE_JWT_ISSUER) must be configured in production and staging.",
+            detail=(
+                "JWT issuer (SUPABASE_URL or SUPABASE_JWT_ISSUER) must be configured "
+                "in production and staging."
+            ),
         )
     options = {
         "require": ["sub", "exp", "aud"] + (["iss"] if issuer else []),
@@ -179,21 +199,69 @@ def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipa
     return AuthenticatedPrincipal(
         user_id=sub,
         email=claims.get("email"),
-        role=_extract_role(claims),
+        # Identity only: never grant privileged roles from JWT metadata.
+        role="user",
         raw_claims=claims,
+        email_confirmed=_extract_email_confirmed(claims),
     )
+
+
+async def resolve_user_role(user_id: str, session: AsyncSession) -> UserRole:
+    """Resolve the authoritative OpportunityOS role directly from PostgreSQL users.role.
+
+    - No caching: role changes and demotions take effect immediately.
+    - Missing database users or unknown role values receive ``"user"`` (no privilege).
+    - Database errors fail closed with HTTP 503.
+    """
+    try:
+        UUID(user_id)
+    except ValueError:
+        return "user"
+
+    try:
+        db_role = await session.scalar(select(User.role).where(User.id == user_id))
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authorization service unavailable.",
+        ) from exc
+
+    if isinstance(db_role, str) and db_role in _ALLOWED_ROLES:
+        return db_role  # type: ignore[return-value]
+    return "user"
 
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     settings: Settings = Depends(get_settings),
+    session: AsyncSession = Depends(get_db_session),
 ) -> AuthenticatedPrincipal:
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials were not provided.",
         )
-    return decode_supabase_jwt(credentials.credentials, settings)
+    identity = decode_supabase_jwt(credentials.credentials, settings)
+    role = await resolve_user_role(identity.user_id, session)
+    return AuthenticatedPrincipal(
+        user_id=identity.user_id,
+        email=identity.email,
+        role=role,
+        raw_claims=identity.raw_claims,
+        email_confirmed=identity.email_confirmed,
+    )
+
+
+async def require_confirmed_email(
+    principal: AuthenticatedPrincipal = Depends(get_current_user),
+) -> AuthenticatedPrincipal:
+    """Enforce verified email before organizer submissions (not required for personal saves)."""
+    if not principal.email_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Email confirmation is required before submitting opportunities.",
+        )
+    return principal
 
 
 async def require_auditor(

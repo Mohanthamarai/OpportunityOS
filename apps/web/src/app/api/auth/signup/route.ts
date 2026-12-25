@@ -1,15 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
-  getAppOrigin,
   getNoStoreHeaders,
+  resolveValidatedAppOrigin,
   verifySameOriginMutation,
 } from "@/lib/supabase/security";
-import { createSupabaseMiddlewareClient, extractSafeRole } from "@/lib/supabase/server";
+import { createSupabaseMiddlewareClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
-  const appOrigin = getAppOrigin(request.url);
-  const csrf = verifySameOriginMutation("POST", request.headers, appOrigin);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+  const csrf = verifySameOriginMutation("POST", request.headers, originRes.origin);
   if (!csrf.ok) {
     return NextResponse.json(
       { detail: csrf.reason },
@@ -48,7 +54,7 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { emailRedirectTo: `${appOrigin}/auth/callback` },
+    options: { emailRedirectTo: `${originRes.origin}/auth/callback` },
   });
   if (error) {
     return NextResponse.json(
@@ -67,7 +73,7 @@ export async function POST(request: NextRequest) {
           ? {
               id: data.user.id,
               email: data.user.email ?? null,
-              role: extractSafeRole(data.user),
+              email_confirmed: Boolean(data.user.email_confirmed_at),
             }
           : null,
     },

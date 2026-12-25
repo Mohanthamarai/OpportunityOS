@@ -1,15 +1,21 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
-  getAppOrigin,
   getNoStoreHeaders,
+  resolveValidatedAppOrigin,
   verifySameOriginMutation,
 } from "@/lib/supabase/security";
 import { createSupabaseMiddlewareClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
-  const appOrigin = getAppOrigin(request.url);
-  const csrf = verifySameOriginMutation("POST", request.headers, appOrigin);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+  const csrf = verifySameOriginMutation("POST", request.headers, originRes.origin);
   if (!csrf.ok) {
     return NextResponse.json(
       { detail: csrf.reason },
@@ -46,7 +52,7 @@ export async function POST(request: NextRequest) {
 
   await supabase.auth
     .resetPasswordForEmail(email, {
-      redirectTo: `${appOrigin}/auth/callback?next=/profile`,
+      redirectTo: `${originRes.origin}/auth/callback?next=/profile`,
     })
     .catch(() => undefined);
 

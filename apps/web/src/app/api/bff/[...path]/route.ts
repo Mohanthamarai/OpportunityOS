@@ -1,16 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
-  getAppOrigin,
+  extractTrustedClientIp,
   getInternalApiBase,
   getNoStoreHeaders,
   resolveAllowedBffPath,
+  resolveValidatedAppOrigin,
   verifySameOriginMutation,
 } from "@/lib/supabase/security";
 import {
   clearSupabaseCookiesOnResponse,
   createSupabaseMiddlewareClient,
 } from "@/lib/supabase/server";
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 async function proxyToFastApi(
   request: NextRequest,
@@ -25,8 +28,14 @@ async function proxyToFastApi(
     );
   }
 
-  const appOrigin = getAppOrigin(request.url);
-  const csrf = verifySameOriginMutation(request.method, request.headers, appOrigin);
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+  const csrf = verifySameOriginMutation(request.method, request.headers, originRes.origin);
   if (!csrf.ok) {
     return NextResponse.json(
       { detail: csrf.reason },
@@ -54,6 +63,19 @@ async function proxyToFastApi(
     return unauth;
   }
 
+  // Email confirmation policy: organizer submissions require confirmed email
+  // verified directly against Supabase Auth (never a browser-supplied flag).
+  if (
+    backendPath.startsWith("/api/v1/organizer/") &&
+    UNSAFE_METHODS.has(request.method.toUpperCase()) &&
+    !userData.user.email_confirmed_at
+  ) {
+    return NextResponse.json(
+      { detail: "Email confirmation is required before submitting opportunities." },
+      { status: 403, headers: getNoStoreHeaders() },
+    );
+  }
+
   const { data: sessionData } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
   if (!accessToken) {
@@ -78,9 +100,10 @@ async function proxyToFastApi(
   if (accept) {
     upstreamHeaders.set("Accept", accept);
   }
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    upstreamHeaders.set("X-Forwarded-For", forwardedFor);
+  // Never blindly forward browser-supplied X-Forwarded-For values.
+  const trustedClientIp = extractTrustedClientIp(request.headers);
+  if (trustedClientIp) {
+    upstreamHeaders.set("X-Forwarded-For", trustedClientIp);
   }
 
   const hasBody = !["GET", "HEAD", "DELETE"].includes(request.method.toUpperCase());

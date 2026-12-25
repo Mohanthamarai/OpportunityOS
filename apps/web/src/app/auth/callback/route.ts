@@ -1,15 +1,27 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { getAppOrigin, validateSafeInternalRedirect } from "@/lib/supabase/security";
+import {
+  getNoStoreHeaders,
+  resolveValidatedAppOrigin,
+  validateSafeInternalRedirect,
+} from "@/lib/supabase/security";
 import { createSupabaseMiddlewareClient } from "@/lib/supabase/server";
 
 export async function GET(request: NextRequest) {
+  const originRes = resolveValidatedAppOrigin(request.url);
+  if (!originRes.ok) {
+    return NextResponse.json(
+      { detail: originRes.error },
+      { status: 503, headers: getNoStoreHeaders() },
+    );
+  }
+  const appOrigin = originRes.origin;
+
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type");
   const nextPath = validateSafeInternalRedirect(searchParams.get("next"));
-  const appOrigin = getAppOrigin(request.url);
 
   const redirectUrl = new URL(nextPath, appOrigin);
   const response = NextResponse.redirect(redirectUrl);
