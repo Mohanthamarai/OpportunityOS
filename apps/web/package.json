@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@swc/helpers": "0.5.24",
     "lucide-react": "^0.460.0",
     "next": "^15.1.0",
     "next-intl": "^4.17.5",
