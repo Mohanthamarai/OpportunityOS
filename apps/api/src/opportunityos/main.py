@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -74,10 +74,34 @@ def create_app() -> FastAPI:
 
     @app.get("/ready", tags=["health"])
     async def ready() -> dict[str, str]:
-        session_factory = get_session_factory()
-        async with session_factory() as session:
-            await session.execute(text("SELECT 1"))
-        return {"status": "ready"}
+        checks: dict[str, str] = {}
+        try:
+            session_factory = get_session_factory()
+            async with session_factory() as session:
+                await session.execute(text("SELECT 1"))
+            checks["database"] = "ok"
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database readiness check failed.",
+            ) from exc
+
+        if settings.app_env in {"production", "staging"}:
+            try:
+                from opportunityos.modules.organizers.router import _get_shared_redis_client
+
+                redis_client = _get_shared_redis_client(settings)
+                await redis_client.ping()
+                checks["redis"] = "ok"
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Redis readiness check failed.",
+                ) from exc
+        else:
+            checks["redis"] = "skipped"
+
+        return {"status": "ready", **checks}
 
     api_prefix = settings.api_v1_prefix
     app.include_router(categories_router, prefix=api_prefix)

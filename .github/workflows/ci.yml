@@ -152,3 +152,79 @@ jobs:
           print("Rendered port isolation:", {k: (services[k].get("ports") or []) for k in ("postgres", "redis", "api", "web")})
           print("Production Compose validation passed.")
           PY
+
+  backup-drill:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: opportunityos_src
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d opportunityos_src"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          pg_dump --version
+      - name: Migrate and seed source database
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/opportunityos_src
+        run: |
+          uv sync --frozen --extra dev
+          uv run alembic upgrade head
+          uv run python -m opportunityos.db.seed_categories
+      - name: Run backup, verify tamper rejection, and restore into clean database
+        env:
+          PGPASSWORD: postgres
+        run: |
+          chmod +x infra/ops/backup_postgres.sh infra/ops/restore_postgres.sh
+          bash -n infra/ops/backup_postgres.sh infra/ops/restore_postgres.sh
+
+          DATABASE_URL="postgresql://postgres:postgres@localhost:5432/opportunityos_src" \
+            infra/ops/backup_postgres.sh /tmp/opp_backups
+
+          BACKUP_FILE="$(ls /tmp/opp_backups/opportunityos_*.dump | head -n 1)"
+          psql "postgresql://postgres:postgres@localhost:5432/postgres" -c "CREATE DATABASE opportunityos_restore_drill;"
+
+          # Verify wrong --confirm-db is rejected
+          if DATABASE_URL="postgresql://postgres:postgres@localhost:5432/opportunityos_restore_drill" \
+               infra/ops/restore_postgres.sh "${BACKUP_FILE}" --confirm-db wrong_db_name; then
+            echo "ERROR: restore_postgres.sh accepted mismatched --confirm-db" >&2
+            exit 1
+          fi
+
+          # Verify successful restore + checksum + schema + row count checks
+          DATABASE_URL="postgresql://postgres:postgres@localhost:5432/opportunityos_restore_drill" \
+            infra/ops/restore_postgres.sh "${BACKUP_FILE}" --confirm-db opportunityos_restore_drill
+
+          CAT_COUNT="$(psql "postgresql://postgres:postgres@localhost:5432/opportunityos_restore_drill" -t -A -c "SELECT count(*) FROM categories;")"
+          test "${CAT_COUNT}" = "15"
+          REV="$(psql "postgresql://postgres:postgres@localhost:5432/opportunityos_restore_drill" -t -A -c "SELECT version_num FROM alembic_version;")"
+          test "${REV}" = "0012_phase8_org_dup_unique_idx"
+
+          # Negative test: corrupt backup file and confirm checksum check blocks restore
+          printf '\x00' >> "${BACKUP_FILE}"
+          if DATABASE_URL="postgresql://postgres:postgres@localhost:5432/opportunityos_restore_drill" \
+               infra/ops/restore_postgres.sh "${BACKUP_FILE}" --confirm-db opportunityos_restore_drill; then
+            echo "ERROR: restore_postgres.sh accepted tampered backup!" >&2
+            exit 1
+          fi
+          echo "PG16 backup, tamper-rejection, and restore drill PASSED."
