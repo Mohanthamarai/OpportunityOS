@@ -1,0 +1,27 @@
+{
+  "app": {
+    "name": "OpportunityOS",
+    "tagline": "सत्यापित वैश्विक अवसर",
+    "footerNotice": "OpportunityOS · सार्वजनिक सूचियों के लिए सत्यापन अनिवार्य है और मूल स्रोत का श्रेय सुरक्षित रखा जाता है।"
+  },
+  "nav": {
+    "discover": "खोजें",
+    "categories": "श्रेणियाँ",
+    "saved": "सहेजे गए",
+    "applications": "आवेदन",
+    "calendar": "कैलेंडर",
+    "notifications": "सूचनाएँ",
+    "profile": "प्रोफ़ाइल",
+    "admin": "प्रशासन"
+  },
+  "common": {
+    "notSpecified": "निर्दिष्ट नहीं",
+    "loading": "लोड हो रहा है…",
+    "retry": "पुनः प्रयास करें",
+    "originalLanguage": "मूल भाषा",
+    "translatedFrom": "अनुवादित मिलान",
+    "showOriginal": "मूल",
+    "free": "निःशुल्क (0)",
+    "unknownDeadline": "अंतिम तिथि निर्दिष्ट नहीं"
+  }
+}

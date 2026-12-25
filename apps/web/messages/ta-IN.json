@@ -1,0 +1,27 @@
+{
+  "app": {
+    "name": "OpportunityOS",
+    "tagline": "சரிபார்க்கப்பட்ட உலகளாவிய வாய்ப்புகள்",
+    "footerNotice": "OpportunityOS · பொது பட்டியல்களுக்கு கண்டிப்பான சரிபார்ப்பு தேவை மற்றும் அசல் மூலக் குறிப்பு பாதுகாக்கப்படுகிறது."
+  },
+  "nav": {
+    "discover": "கண்டறி",
+    "categories": "வகைகள்",
+    "saved": "சேமித்தவை",
+    "applications": "விண்ணப்பங்கள்",
+    "calendar": "நாட்காட்டி",
+    "notifications": "அறிவிப்புகள்",
+    "profile": "சுயவிவரம்",
+    "admin": "நிர்வாகம்"
+  },
+  "common": {
+    "notSpecified": "குறிப்பிடப்படவில்லை",
+    "loading": "ஏற்றப்படுகிறது…",
+    "retry": "மீண்டும் முயற்சி",
+    "originalLanguage": "அசல் மொழி",
+    "translatedFrom": "மொழிபெயர்க்கப்பட்ட பொருத்தம்",
+    "showOriginal": "அசல்",
+    "free": "இலவசம் (0)",
+    "unknownDeadline": "காலக்கெடு குறிப்பிடப்படவில்லை"
+  }
+}
