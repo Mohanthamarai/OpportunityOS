@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     s3_secret_access_key: str | None = None
 
     supabase_url: str | None = None
+    supabase_publishable_key: str | None = None
     supabase_jwt_secret: str | None = None
     supabase_jwt_audience: str = "authenticated"
     supabase_jwt_issuer: str | None = None

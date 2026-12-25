@@ -3,6 +3,7 @@ from threading import Lock
 from typing import Literal
 from uuid import UUID
 
+import httpx
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -32,6 +33,7 @@ class AuthenticatedPrincipal:
     role: UserRole
     raw_claims: dict
     email_confirmed: bool = False
+    access_token: str | None = None
 
 
 def _get_jwks_client(jwks_url: str, lifespan_seconds: int) -> PyJWKClient:
@@ -54,17 +56,6 @@ def clear_jwks_cache() -> None:
     """Clear cached JWKS clients (useful in tests and key-rotation recovery)."""
     with _jwks_lock:
         _jwks_clients.clear()
-
-
-def _extract_email_confirmed(claims: dict) -> bool:
-    """Read email confirmation only from top-level verified JWT claims.
-
-    NEVER trusts client-editable ``user_metadata`` or browser-supplied flags.
-    """
-    if claims.get("email_verified") is True:
-        return True
-    confirmed_at = claims.get("email_confirmed_at")
-    return isinstance(confirmed_at, str) and bool(confirmed_at.strip())
 
 
 def _resolve_verification_mode(settings: Settings) -> tuple[Literal["jwks", "hs256"], list[str]]:
@@ -123,9 +114,12 @@ def _reject_unexpected_header_alg(token: str, allowed_algs: list[str]) -> str:
 def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipal:
     """Validate JWT cryptographically to establish identity ONLY.
 
-    Authorization roles are NOT read from JWT metadata (``app_metadata.role``,
-    ``user_role``, or ``user_metadata``). Callers must resolve roles from
-    PostgreSQL ``users.role`` via ``resolve_user_role()`` / ``get_current_user()``.
+    - Authorization roles are NOT read from JWT metadata (``app_metadata.role``,
+      ``user_role``, or ``user_metadata``). Callers must resolve roles from
+      PostgreSQL ``users.role`` via ``resolve_user_role()`` / ``get_current_user()``.
+    - Email confirmation is NOT assumed from standard Supabase access-token claims
+      (which do not carry ``email_confirmed_at`` by default). Use
+      ``require_confirmed_email()`` to verify authoritatively against Supabase Auth.
     """
     mode, allowed_algs = _resolve_verification_mode(settings)
     _reject_unexpected_header_alg(token, allowed_algs)
@@ -199,10 +193,11 @@ def decode_supabase_jwt(token: str, settings: Settings) -> AuthenticatedPrincipa
     return AuthenticatedPrincipal(
         user_id=sub,
         email=claims.get("email"),
-        # Identity only: never grant privileged roles from JWT metadata.
+        # Identity only: never grant roles or email confirmation from JWT metadata.
         role="user",
         raw_claims=claims,
-        email_confirmed=_extract_email_confirmed(claims),
+        email_confirmed=False,
+        access_token=token,
     )
 
 
@@ -231,6 +226,87 @@ async def resolve_user_role(user_id: str, session: AsyncSession) -> UserRole:
     return "user"
 
 
+async def verify_email_confirmed_with_supabase(
+    *,
+    access_token: str,
+    expected_user_id: str,
+    settings: Settings,
+) -> bool:
+    """Query Supabase Auth ``GET /auth/v1/user`` using the caller's access token.
+
+    - No service-role/secret key required.
+    - Enforces HTTPS in production and staging.
+    - Confirms returned user ``id`` matches the validated JWT ``sub``.
+    - Checks authoritative ``email`` and ``email_confirmed_at`` fields.
+    - Fails closed on network/server errors (503) or invalid/mismatched tokens (401).
+    """
+    base_url = (settings.supabase_url or "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email verification service is not configured.",
+        )
+    if settings.app_env in {"production", "staging"} and not base_url.startswith("https://"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="SUPABASE_URL must use HTTPS in production and staging.",
+        )
+
+    headers = {"Authorization": f"Bearer {access_token}"}
+    if settings.supabase_publishable_key:
+        headers["apikey"] = settings.supabase_publishable_key
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            resp = await client.get(f"{base_url}/auth/v1/user", headers=headers)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to verify email confirmation status with authentication service.",
+        ) from exc
+
+    if resp.status_code in {401, 403}:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication token is invalid or expired.",
+        )
+    if resp.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to verify email confirmation status with authentication service.",
+        )
+
+    try:
+        user_data = resp.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Invalid response from authentication service.",
+        ) from exc
+
+    if not isinstance(user_data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Invalid response from authentication service.",
+        )
+
+    returned_id = user_data.get("id")
+    if not isinstance(returned_id, str) or returned_id != expected_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication user identity mismatch.",
+        )
+
+    email = user_data.get("email")
+    confirmed_at = user_data.get("email_confirmed_at")
+    return bool(
+        isinstance(email, str)
+        and email.strip()
+        and isinstance(confirmed_at, str)
+        and confirmed_at.strip()
+    )
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     settings: Settings = Depends(get_settings),
@@ -248,20 +324,43 @@ async def get_current_user(
         email=identity.email,
         role=role,
         raw_claims=identity.raw_claims,
-        email_confirmed=identity.email_confirmed,
+        email_confirmed=False,
+        access_token=identity.access_token,
     )
 
 
 async def require_confirmed_email(
     principal: AuthenticatedPrincipal = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> AuthenticatedPrincipal:
-    """Enforce verified email before organizer submissions (not required for personal saves)."""
-    if not principal.email_confirmed:
+    """Enforce confirmed email via authoritative Supabase Auth check.
+
+    Applied ONLY to endpoints that require confirmed email (organizer submissions).
+    Never trusts JWT metadata or browser-supplied headers.
+    """
+    if principal.access_token:
+        confirmed = await verify_email_confirmed_with_supabase(
+            access_token=principal.access_token,
+            expected_user_id=principal.user_id,
+            settings=settings,
+        )
+    else:
+        # Unit-test override path where get_current_user is replaced directly with no token.
+        confirmed = principal.email_confirmed
+
+    if not confirmed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Email confirmation is required before submitting opportunities.",
         )
-    return principal
+    return AuthenticatedPrincipal(
+        user_id=principal.user_id,
+        email=principal.email,
+        role=principal.role,
+        raw_claims=principal.raw_claims,
+        email_confirmed=True,
+        access_token=principal.access_token,
+    )
 
 
 async def require_auditor(

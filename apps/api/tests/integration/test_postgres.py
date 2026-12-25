@@ -534,3 +534,87 @@ async def test_phase821_concurrent_duplicate_active_submission_blocked(pg_sessio
     if stored_user is not None:
         await pg_session.delete(stored_user)
     await pg_session.commit()
+
+
+async def test_phase8334_pg16_auditor_role_and_immediate_revocation(pg_session: AsyncSession):
+    from datetime import UTC, datetime, timedelta
+
+    import jwt
+
+    from opportunityos.core.config import Settings, get_settings
+    from opportunityos.db.models import User
+
+    secret = "pg-test-secret-minimum-32-bytes-long"
+    settings = Settings(
+        supabase_url="https://proj.supabase.co",
+        supabase_jwt_secret=secret,
+        supabase_jwt_algorithm="HS256",
+    )
+
+    bad_uid = "a0000000-0000-4000-8000-00000000bad1"
+    aud_uid = "a0000000-0000-4000-8000-00000000a0d1"
+    adm_uid = "a0000000-0000-4000-8000-00000000ad01"
+
+    # Unknown role rejected by ck_users_role
+    pg_session.add(User(id=bad_uid, email="pg-bad-role@example.org", role="superadmin"))
+    with pytest.raises(IntegrityError):
+        await pg_session.commit()
+    await pg_session.rollback()
+
+    # Migration 0013 allows 'auditor' alongside 'user', 'reviewer', 'admin'
+    pg_session.add_all(
+        [
+            User(id=aud_uid, email="pg-auditor@example.org", role="auditor"),
+            User(id=adm_uid, email="pg-admin-8334@example.org", role="admin"),
+        ]
+    )
+    await pg_session.commit()
+
+    def tok(sub: str) -> str:
+        return jwt.encode(
+            {
+                "sub": sub,
+                "aud": "authenticated",
+                "iss": "https://proj.supabase.co/auth/v1",
+                "exp": datetime.now(UTC) + timedelta(minutes=15),
+                "app_metadata": {"role": "admin"},  # must be ignored!
+            },
+            secret,
+            algorithm="HS256",
+        )
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    async def override_db():
+        yield pg_session
+
+    app.dependency_overrides[get_db_session] = override_db
+    aud_hdr = {"Authorization": f"Bearer {tok(aud_uid)}"}
+    adm_hdr = {"Authorization": f"Bearer {tok(adm_uid)}"}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Auditor can read overview, cannot mutate roles
+        assert (await client.get("/api/v1/admin/overview", headers=aud_hdr)).status_code == 200
+        assert (
+            await client.patch(
+                f"/api/v1/admin/users/{aud_uid}/role",
+                headers=aud_hdr,
+                json={"role": "admin", "reason": "Blocked"},
+            )
+        ).status_code == 403
+
+        # Admin demotes auditor -> user; SAME JWT immediately loses auditor access
+        demote = await client.patch(
+            f"/api/v1/admin/users/{aud_uid}/role",
+            headers=adm_hdr,
+            json={"role": "user", "reason": "Audit period ended"},
+        )
+        assert demote.status_code == 200
+        assert (await client.get("/api/v1/admin/overview", headers=aud_hdr)).status_code == 403
+
+    for uid in (aud_uid, adm_uid):
+        u = await pg_session.get(User, uid)
+        if u is not None:
+            await pg_session.delete(u)
+    await pg_session.commit()

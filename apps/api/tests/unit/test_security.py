@@ -208,7 +208,8 @@ def test_jwks_es256_and_rs256_ignore_jwt_role_and_block_hs256_fallback():
         principal_rs = decode_supabase_jwt(rs_token, jwks_settings)
         assert principal_rs.user_id == "rs-user"
         assert principal_rs.role == "user"
-        assert principal_rs.email_confirmed is True
+        # Standard JWT claims never establish email confirmation on their own.
+        assert principal_rs.email_confirmed is False
 
         # Algorithm confusion / fallback to HS256 MUST be rejected with 401
         with pytest.raises(Exception) as exc:
