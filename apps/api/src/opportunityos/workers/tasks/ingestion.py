@@ -12,7 +12,7 @@ from opportunityos.modules.ingestion.runner import (
     find_due_sources,
     run_source_ingestion,
 )
-from opportunityos.modules.ingestion.snapshot_store import LocalFileSnapshotStore
+from opportunityos.modules.ingestion.snapshot_store import get_shared_snapshot_store
 from opportunityos.workers.celery_app import celery_app
 
 _DEFAULT_SNAPSHOT_DIR = Path(".data/snapshots")
@@ -62,7 +62,7 @@ def ingest_source_task(self, source_id: str) -> dict:
 
     async def _run() -> dict:
         factory = get_session_factory()
-        store = LocalFileSnapshotStore(_DEFAULT_SNAPSHOT_DIR)
+        store = get_shared_snapshot_store(get_settings())
         limiter = build_rate_limiter()
         async with factory() as session:
             run = await run_source_ingestion(

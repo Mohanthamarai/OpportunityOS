@@ -10,7 +10,7 @@ COPY apps/api/src ./src
 COPY apps/api/alembic.ini ./alembic.ini
 COPY apps/api/migrations ./migrations
 
-RUN uv pip install --system --no-cache . && useradd --create-home --shell /bin/bash appuser
+RUN uv pip install --system --no-cache ".[s3]" && useradd --create-home --shell /bin/bash appuser
 USER appuser
 
 EXPOSE 8000

@@ -25,6 +25,11 @@ services:
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL must be set in production}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set in production}
       SNAPSHOT_STORAGE_BACKEND: ${SNAPSHOT_STORAGE_BACKEND:-s3}
+      S3_BUCKET: ${S3_BUCKET:?S3_BUCKET must be set in production}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set in production}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set in production}
 
   worker:
     restart: unless-stopped
@@ -36,6 +41,11 @@ services:
       REDIS_URL: ${REDIS_URL:?REDIS_URL must be set in production}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL must be set in production}
       SNAPSHOT_STORAGE_BACKEND: ${SNAPSHOT_STORAGE_BACKEND:-s3}
+      S3_BUCKET: ${S3_BUCKET:?S3_BUCKET must be set in production}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?S3_ACCESS_KEY_ID must be set in production}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?S3_SECRET_ACCESS_KEY must be set in production}
 
   beat:
     restart: unless-stopped

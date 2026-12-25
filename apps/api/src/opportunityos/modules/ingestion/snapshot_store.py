@@ -1,10 +1,43 @@
 import gzip
+import re
+import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
 from opportunityos.core.ssrf import ResponseLimitError, redact_headers
 from opportunityos.modules.ingestion.normalize import sha256_bytes
+
+_HASH_FROM_KEY_RE = re.compile(r"/([0-9a-f]{64})\.[a-z0-9]+\.gz$")
+
+
+class SnapshotIntegrityError(ValueError):
+    """Raised when stored snapshot content fails integrity, gzip, or SHA-256 checks."""
+
+
+def _bounded_gunzip(compressed: bytes, max_bytes: int) -> bytes:
+    """Decompress gzip bytes enforcing a strict upper bound to prevent zip bombs."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        data = decompressor.decompress(compressed, max_length=max_bytes + 1)
+        if decompressor.unconsumed_tail or len(data) > max_bytes:
+            raise SnapshotIntegrityError(
+                f"Decompressed snapshot exceeds maximum allowed size ({max_bytes} bytes)."
+            )
+        tail = decompressor.flush()
+        if len(data) + len(tail) > max_bytes:
+            raise SnapshotIntegrityError(
+                f"Decompressed snapshot exceeds maximum allowed size ({max_bytes} bytes)."
+            )
+        return data + tail
+    except zlib.error as exc:
+        raise SnapshotIntegrityError(f"Corrupt gzip snapshot payload: {exc}") from exc
+
+
+def _extract_expected_hash(key_or_uri: str) -> str | None:
+    m = _HASH_FROM_KEY_RE.search(key_or_uri)
+    return m.group(1) if m else None
 
 
 @dataclass(frozen=True)
@@ -18,7 +51,7 @@ class StoredSnapshot:
 
 
 class SnapshotStorage(ABC):
-    """Pluggable immutable snapshot store (local disk now, S3/R2 later)."""
+    """Pluggable immutable snapshot store (local disk for dev, S3/R2 for prod)."""
 
     @abstractmethod
     def put_immutable(
@@ -32,7 +65,7 @@ class SnapshotStorage(ABC):
 
     @abstractmethod
     def get_bytes(self, storage_uri: str) -> bytes:
-        """Retrieve exact original bytes for a stored snapshot URI."""
+        """Retrieve exact verified original bytes for a stored snapshot URI."""
 
 
 class LocalFileSnapshotStore(SnapshotStorage):
@@ -87,15 +120,19 @@ class LocalFileSnapshotStore(SnapshotStorage):
         if not target.is_relative_to(self.root_dir):
             raise ValueError("Snapshot path traversal attempt detected.")
         compressed = target.read_bytes()
-        return gzip.decompress(compressed)
+        data = _bounded_gunzip(compressed, self.max_bytes)
+        expected = _extract_expected_hash(rel)
+        if expected is not None and sha256_bytes(data) != expected:
+            raise SnapshotIntegrityError(f"Snapshot SHA-256 mismatch for {storage_uri!r}.")
+        return data
 
 
 class S3SnapshotStore(SnapshotStorage):
     """Immutable content-addressed S3 / Cloudflare R2 snapshot store.
 
-    Accepts any boto3-compatible S3 client (``head_object``, ``put_object``,
-    ``get_object``) so production uses R2/S3 while unit tests require no cloud
-    credentials or live network access.
+    Uses atomic conditional create-only ``IfNoneMatch='*'`` on ``put_object`` so
+    concurrent writers cannot silently overwrite an existing object. On conflict
+    (``PreconditionFailed`` / 412), verifies ``Metadata['sha256']`` before accepting.
     """
 
     def __init__(
@@ -117,20 +154,25 @@ class S3SnapshotStore(SnapshotStorage):
         rel = f"sha256/{content_hash[:2]}/{content_hash}.{safe_ext}.gz"
         return f"{self.prefix}/{rel}" if self.prefix else rel
 
-    def _object_exists(self, key: str) -> bool:
-        try:
-            self.client.head_object(Bucket=self.bucket, Key=key)  # type: ignore[attr-defined]
-            return True
-        except Exception as exc:
-            # Handle botocore ClientError (404 / NoSuchKey / NotFound) cleanly
-            response = getattr(exc, "response", None)
-            if isinstance(response, dict):
-                code = str(response.get("Error", {}).get("Code", ""))
-                if code in {"404", "NoSuchKey", "NotFound"}:
-                    return False
-            if isinstance(exc, FileNotFoundError):
-                return False
-            raise
+    @staticmethod
+    def _is_precondition_failed(exc: Exception) -> bool:
+        response = getattr(exc, "response", None)
+        if isinstance(response, dict):
+            code = str(response.get("Error", {}).get("Code", ""))
+            http_status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in {"PreconditionFailed", "412"} or http_status == 412:
+                return True
+        return isinstance(exc, FileExistsError)
+
+    def _verify_existing_metadata(self, key: str, expected_hash: str) -> None:
+        meta_resp = self.client.head_object(Bucket=self.bucket, Key=key)  # type: ignore[attr-defined]
+        raw_meta = meta_resp.get("Metadata") if isinstance(meta_resp, dict) else {}
+        stored_hash = (raw_meta or {}).get("sha256")
+        if stored_hash != expected_hash:
+            raise SnapshotIntegrityError(
+                f"Existing S3 snapshot metadata SHA-256 mismatch for key {key!r}: "
+                f"expected {expected_hash}, got {stored_hash!r}."
+            )
 
     def put_immutable(
         self,
@@ -147,17 +189,23 @@ class S3SnapshotStore(SnapshotStorage):
         content_hash = sha256_bytes(raw_bytes)
         safe_ext = "".join(ch for ch in extension.lower() if ch.isalnum()) or "bin"
         key = self._key_for(content_hash, safe_ext)
+        compressed = gzip.compress(raw_bytes, compresslevel=6)
 
-        already_existed = self._object_exists(key)
-        if not already_existed:
-            compressed = gzip.compress(raw_bytes, compresslevel=6)
+        already_existed = False
+        try:
             self.client.put_object(  # type: ignore[attr-defined]
                 Bucket=self.bucket,
                 Key=key,
                 Body=compressed,
                 ContentType="application/gzip",
                 Metadata={"sha256": content_hash},
+                IfNoneMatch="*",
             )
+        except Exception as exc:
+            if not self._is_precondition_failed(exc):
+                raise
+            already_existed = True
+            self._verify_existing_metadata(key, content_hash)
 
         return StoredSnapshot(
             storage_uri=f"s3://{self.bucket}/{key}",
@@ -173,23 +221,71 @@ class S3SnapshotStore(SnapshotStorage):
         if not storage_uri.startswith(expected_prefix):
             raise ValueError(f"Unsupported or mismatched S3 snapshot URI: {storage_uri!r}")
         key = storage_uri.removeprefix(expected_prefix)
+        if not key or ".." in key.split("/"):
+            raise ValueError(f"Invalid S3 snapshot key: {key!r}")
         resp = self.client.get_object(Bucket=self.bucket, Key=key)  # type: ignore[attr-defined]
         body = resp["Body"]
         compressed = body.read() if hasattr(body, "read") else bytes(body)
-        return gzip.decompress(compressed)
+        data = _bounded_gunzip(compressed, self.max_bytes)
+        expected = _extract_expected_hash(key)
+        if expected is not None and sha256_bytes(data) != expected:
+            raise SnapshotIntegrityError(
+                f"Snapshot SHA-256 mismatch on retrieval for {storage_uri!r}."
+            )
+        return data
+
+
+_shared_store_lock = Lock()
+_shared_store: SnapshotStorage | None = None
 
 
 def build_snapshot_store(settings) -> SnapshotStorage:
-    """Build configured snapshot store (local filesystem or S3/R2)."""
-    if settings.snapshot_storage_backend == "s3":
-        import boto3  # type: ignore[import-not-found]
+    """Build configured snapshot store (local filesystem or S3/R2).
 
+    Raises a clear RuntimeError if ``s3`` mode is selected without ``boto3``.
+    Never falls back to local filesystem when ``s3`` mode is configured.
+    """
+    if settings.snapshot_storage_backend == "s3":
+        if not (settings.s3_bucket and settings.s3_bucket.strip()):
+            raise RuntimeError("s3_bucket must be configured when snapshot_storage_backend='s3'.")
+        try:
+            import boto3  # type: ignore[import-not-found]
+            from botocore.config import Config  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError(
+                "boto3 is required when snapshot_storage_backend='s3'. "
+                "Install with: uv pip install '.[s3]'."
+            ) from exc
+
+        boto_cfg = Config(
+            connect_timeout=5,
+            read_timeout=30,
+            retries={"max_attempts": 3, "mode": "standard"},
+            max_pool_connections=20,
+        )
         client = boto3.client(
             "s3",
             endpoint_url=settings.s3_endpoint_url,
             region_name=settings.s3_region,
             aws_access_key_id=settings.s3_access_key_id,
             aws_secret_access_key=settings.s3_secret_access_key,
+            config=boto_cfg,
         )
         return S3SnapshotStore(bucket=settings.s3_bucket, client=client)
     return LocalFileSnapshotStore(Path(settings.snapshot_local_dir))
+
+
+def get_shared_snapshot_store(settings) -> SnapshotStorage:
+    """Return a process-wide reused SnapshotStorage instance."""
+    global _shared_store
+    with _shared_store_lock:
+        if _shared_store is None:
+            _shared_store = build_snapshot_store(settings)
+        return _shared_store
+
+
+def reset_shared_snapshot_store() -> None:
+    """Clear cached snapshot store (for tests and graceful reconfiguration)."""
+    global _shared_store
+    with _shared_store_lock:
+        _shared_store = None

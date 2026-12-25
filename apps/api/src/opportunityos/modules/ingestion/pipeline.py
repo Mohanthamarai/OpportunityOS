@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -119,7 +120,8 @@ async def stage_candidate(
         )
     )
     if existing_snap is None:
-        stored = snapshot_store.put_immutable(
+        stored = await asyncio.to_thread(
+            snapshot_store.put_immutable,
             payload.raw_bytes,
             extension=_extension_for_content_type(payload.content_type),
             headers=payload.response_headers,
