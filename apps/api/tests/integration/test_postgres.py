@@ -288,3 +288,130 @@ async def test_phase7c_migration_0010_unaccent_and_multilingual_search(pg_sessio
     assert stored is not None
     await pg_session.delete(stored)
     await pg_session.commit()
+
+
+async def test_phase7c33_ten_languages_and_explain_analyze(pg_session: AsyncSession):
+    from opportunityos.db.models import OpportunityTranslation
+
+    cat = await pg_session.scalar(select(Category).where(Category.slug == "scholarship"))
+    assert cat is not None
+    cat_id = cat.id
+
+    samples = [
+        ("pg10-en", "en", "Global Quantum Scholarship", "Open to students."),
+        ("pg10-ta", "ta", "இளைஞர் உதவித்தொகை", "மாணவர்களுக்கு திறந்தது."),
+        ("pg10-hi", "hi", "वैश्विक छात्रवृत्ति कार्यक्रम", "छात्रों के लिए खुला।"),
+        ("pg10-es", "es", "Beca de Energía Solar", "Convocatoria global."),
+        ("pg10-fr", "fr", "Bourse d'Innovation Numérique", "Résumé du programme."),
+        ("pg10-ar", "ar", "منحة دراسية عالمية", "مفتوحة للطلاب."),
+        ("pg10-ja", "ja", "国際 AI 奨学金プログラム", "学生向け。"),
+        ("pg10-zh", "zh", "全球人工智能奖学金", "面向全球学生。"),
+        ("pg10-ko", "ko", "글로벌 인공지능 장학금", "학생 대상."),
+        ("pg10-th", "th", "ทุนการศึกษาด้านพลังงาน", "เปิดรับนักศึกษา"),
+    ]
+    created_ids: list[str] = []
+    for slug, lang, title, summary in samples:
+        opp = Opportunity(
+            category_id=cat_id,
+            canonical_slug=slug,
+            title=title,
+            summary=summary,
+            language_code=lang,
+            verification_status="verified",
+            is_published=True,
+        )
+        pg_session.add(opp)
+        await pg_session.flush()
+        created_ids.append(opp.id)
+
+    # Add synthetic bulk rows to measure EXPLAIN (ANALYZE, BUFFERS) on ~60 rows
+    for i in range(50):
+        opp = Opportunity(
+            category_id=cat_id,
+            canonical_slug=f"pg10-synth-{i}",
+            title=f"Synthetic Opportunity {i} Climate Science",
+            summary=f"International cohort number {i}.",
+            description=f"Detailed program description for cohort {i}.",
+            language_code="en",
+            verification_status="verified",
+            is_published=True,
+        )
+        pg_session.add(opp)
+        await pg_session.flush()
+        created_ids.append(opp.id)
+
+    # Add reviewed French translation on the English sample for mixed-search check
+    pg_session.add(
+        OpportunityTranslation(
+            opportunity_id=created_ids[0],
+            language_code="fr",
+            title="Bourse Quantique Mondiale",
+            summary="Ouverte aux étudiants.",
+            translation_source="human",
+            is_stale=False,
+        )
+    )
+    await pg_session.commit()
+
+    app = create_app()
+
+    async def override_db():
+        yield pg_session
+
+    app.dependency_overrides[get_db_session] = override_db
+    queries = [
+        ("en", "Quantum", "pg10-en"),
+        ("ta", "உதவித்தொகை", "pg10-ta"),
+        ("hi", "छात्रवृत्ति", "pg10-hi"),
+        ("es", "Energia", "pg10-es"),  # unaccented match
+        ("fr", "Resume", "pg10-fr"),  # unaccented match
+        ("ar", "منحة", "pg10-ar"),
+        ("ja", "奨学金", "pg10-ja"),
+        ("zh", "奖学金", "pg10-zh"),
+        ("ko", "장학금", "pg10-ko"),
+        ("th", "ทุนการศึกษา", "pg10-th"),
+    ]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for lang, q, expected_slug in queries:
+            resp = await client.get("/api/v1/search", params={"q": q})
+            assert resp.status_code == 200, f"Failed for {lang}"
+            slugs = [i["canonical_slug"] for i in resp.json()["items"]]
+            assert expected_slug in slugs, f"{lang} query {q!r} missed {expected_slug}: {slugs}"
+
+        # Translated match exposes overlay while keeping canonical English title
+        tr_resp = await client.get("/api/v1/search", params={"q": "Quantique", "lang": "fr"})
+        assert tr_resp.status_code == 200
+        hit = next(i for i in tr_resp.json()["items"] if i["canonical_slug"] == "pg10-en")
+        assert hit["title"] == "Global Quantum Scholarship"
+        assert hit["matched_translation_language"] == "fr"
+        assert hit["matched_translation_title"] == "Bourse Quantique Mondiale"
+
+    # EXPLAIN (ANALYZE, BUFFERS) evidence printed to CI log (non-brittle)
+    fts_plan = (
+        await pg_session.scalars(
+            text(
+                "EXPLAIN (ANALYZE, BUFFERS) SELECT id, title FROM opportunities "
+                "WHERE is_published = TRUE AND verification_status = 'verified' "
+                "AND search_vector @@ websearch_to_tsquery('simple', unaccent('Quantum'))"
+            )
+        )
+    ).all()
+    print("EXPLAIN_FTS_PLAN:\n" + "\n".join(fts_plan))
+
+    cjk_plan = (
+        await pg_session.scalars(
+            text(
+                "EXPLAIN (ANALYZE, BUFFERS) SELECT id, title FROM opportunities "
+                "WHERE is_published = TRUE AND verification_status = 'verified' "
+                "AND title ILIKE '%奨学金%'"
+            )
+        )
+    ).all()
+    print("EXPLAIN_CJK_PLAN:\n" + "\n".join(cjk_plan))
+
+    # Clean up test rows
+    for oid in created_ids:
+        row = await pg_session.get(Opportunity, oid)
+        if row is not None:
+            await pg_session.delete(row)
+    await pg_session.commit()

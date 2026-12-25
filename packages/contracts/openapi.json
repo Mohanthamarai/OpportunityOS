@@ -290,22 +290,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional BCP 47 tag to scope translation matching.",
+              "description": "Optional BCP 47 tag to scope translation matching (with exact -> base fallback).",
               "title": "Lang"
             },
-            "description": "Optional BCP 47 tag to scope translation matching."
-          },
-          {
-            "name": "include_unreviewed_translations",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Include ai_unreviewed translations in search matching (default false).",
-              "default": false,
-              "title": "Include Unreviewed Translations"
-            },
-            "description": "Include ai_unreviewed translations in search matching (default false)."
+            "description": "Optional BCP 47 tag to scope translation matching (with exact -> base fallback)."
           },
           {
             "name": "sort",
@@ -638,22 +626,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional BCP 47 tag to scope translation matching.",
+              "description": "Optional BCP 47 tag to scope translation matching (with exact -> base fallback).",
               "title": "Lang"
             },
-            "description": "Optional BCP 47 tag to scope translation matching."
-          },
-          {
-            "name": "include_unreviewed_translations",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Include ai_unreviewed translations in search matching (default false).",
-              "default": false,
-              "title": "Include Unreviewed Translations"
-            },
-            "description": "Include ai_unreviewed translations in search matching (default false)."
+            "description": "Optional BCP 47 tag to scope translation matching (with exact -> base fallback)."
           },
           {
             "name": "sort",
@@ -5921,6 +5897,50 @@
             ],
             "title": "Last Verified At"
           },
+          "matched_translation_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Language"
+          },
+          "matched_translation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Title"
+          },
+          "matched_translation_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Summary"
+          },
+          "matched_translation_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Source"
+          },
           "description": {
             "anyOf": [
               {
@@ -6304,6 +6324,50 @@
               }
             ],
             "title": "Last Verified At"
+          },
+          "matched_translation_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Language"
+          },
+          "matched_translation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Title"
+          },
+          "matched_translation_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Summary"
+          },
+          "matched_translation_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Translation Source"
           }
         },
         "type": "object",

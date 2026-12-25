@@ -76,6 +76,12 @@ class OpportunitySummaryOut(BaseModel):
     official_url: str | None = None
     application_url: str | None = None
     last_verified_at: datetime | None = None
+    # Populated ONLY when a public search matches via a reviewed, non-stale translation.
+    # Canonical `title` and `summary` above are always preserved unchanged.
+    matched_translation_language: str | None = None
+    matched_translation_title: str | None = None
+    matched_translation_summary: str | None = None
+    matched_translation_source: str | None = None
 
 
 class OpportunityDetailOut(OpportunitySummaryOut):

@@ -47,6 +47,10 @@ export interface OpportunitySummary {
   official_url: string | null;
   application_url: string | null;
   last_verified_at: string | null;
+  matched_translation_language?: string | null;
+  matched_translation_title?: string | null;
+  matched_translation_summary?: string | null;
+  matched_translation_source?: string | null;
 }
 
 export interface OpportunitySource {

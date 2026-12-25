@@ -73,6 +73,26 @@ def is_cjk_text(text: str) -> bool:
     )
 
 
+def needs_substring_search(text: str) -> bool:
+    """Return True for scripts lacking whitespace word boundaries (CJK and Thai)."""
+    return is_cjk_text(text) or any("\u0e00" <= ch <= "\u0e7f" for ch in text)
+
+
+def expand_bcp47_fallback(tag: str) -> list[str]:
+    """Return deterministic exact-first fallback chain without unrelated regions.
+
+    Example: ``'ta-IN'`` -> ``['ta-IN', 'ta']``; ``'zh-Hans-CN'`` -> ``['zh-Hans-CN', 'zh-Hans', 'zh']``.
+    Never selects an unrelated regional sibling (e.g., ``ta-SG``).
+    """
+    parts = tag.split("-")
+    chain: list[str] = []
+    for i in range(len(parts), 0, -1):
+        candidate = "-".join(parts[:i])
+        if candidate not in chain:
+            chain.append(candidate)
+    return chain
+
+
 def detect_language(text: str) -> LanguageDetectionResult:
     """Lightweight deterministic script + stopword detector (zero external ML deps).
 
