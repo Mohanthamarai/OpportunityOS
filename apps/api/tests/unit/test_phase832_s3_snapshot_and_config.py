@@ -185,6 +185,51 @@ def test_local_store_bounded_reads_and_integrity(tmp_path: Path):
         store.get_bytes(stored.storage_uri)
 
 
+def test_local_store_existing_object_verification_and_race(tmp_path: Path, monkeypatch):
+    store = LocalFileSnapshotStore(tmp_path, max_bytes=1024, max_compressed_bytes=512)
+    raw = b'{"title": "Verified Local Snapshot"}'
+
+    first = store.put_immutable(raw, extension="json")
+    assert first.already_existed is False
+
+    # Existing valid object reuse succeeds with already_existed=True
+    reused = store.put_immutable(raw, extension="json")
+    assert reused.already_existed is True
+    assert reused.storage_uri == first.storage_uri
+
+    rel = first.storage_uri.removeprefix("file://")
+    target = tmp_path / rel
+
+    # Existing object with corrupted gzip MUST raise SnapshotIntegrityError
+    target.write_bytes(b"corrupt-not-gzip")
+    with pytest.raises(SnapshotIntegrityError):
+        store.put_immutable(raw, extension="json")
+
+    # Existing object with wrong content hash MUST raise SnapshotIntegrityError
+    target.write_bytes(gzip.compress(b'{"title": "TAMPERED"}'))
+    with pytest.raises(SnapshotIntegrityError, match="SHA-256 mismatch"):
+        store.put_immutable(raw, extension="json")
+
+    # Restore valid content and simulate FileExistsError race where exists() returned False
+    target.write_bytes(gzip.compress(raw))
+    real_exists = Path.exists
+
+    def fake_exists(self: Path) -> bool:
+        if self == target:
+            return False
+        return real_exists(self)
+
+    monkeypatch.setattr(Path, "exists", fake_exists)
+    raced_ok = store.put_immutable(raw, extension="json")
+    assert raced_ok.already_existed is True
+    assert raced_ok.storage_uri == first.storage_uri
+
+    # Simulate FileExistsError race where winning file is corrupt -> MUST raise
+    target.write_bytes(gzip.compress(b'{"title": "BAD_RACE"}'))
+    with pytest.raises(SnapshotIntegrityError, match="SHA-256 mismatch"):
+        store.put_immutable(raw, extension="json")
+
+
 def test_s3_store_conditional_writes_bounded_reads_and_cleanup():
     client = _FakeS3Client()
     store = S3SnapshotStore(

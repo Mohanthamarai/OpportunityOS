@@ -201,6 +201,7 @@ class LocalFileSnapshotStore(SnapshotStorage):
         content_hash = sha256_bytes(raw_bytes)
         safe_ext = "".join(ch for ch in extension.lower() if ch.isalnum())[:16] or "bin"
         rel_path = Path("sha256") / content_hash[:2] / f"{content_hash}.{safe_ext}.gz"
+        storage_uri = f"file://{rel_path.as_posix()}"
         full_path = self.root_dir / rel_path
         full_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -219,8 +220,16 @@ class LocalFileSnapshotStore(SnapshotStorage):
             except FileExistsError:
                 already_existed = True
 
+        if already_existed:
+            # Verify compressed structure and decompressed SHA-256 before accepting reuse
+            existing_bytes = self.get_bytes(storage_uri)
+            if sha256_bytes(existing_bytes) != content_hash:
+                raise SnapshotIntegrityError(
+                    f"Existing local snapshot SHA-256 mismatch for {storage_uri!r}."
+                )
+
         return StoredSnapshot(
-            storage_uri=f"file://{rel_path.as_posix()}",
+            storage_uri=storage_uri,
             content_hash=content_hash,
             size_bytes=len(raw_bytes),
             is_compressed=True,
