@@ -484,7 +484,14 @@ async def generate_dataset(
             "updated_at": now,
         },
     ]
-    await session.execute(OpportunityTranslation.__table__.insert(), control_trs)
+    tr_defaults = {
+        "provider": None,
+        "model": None,
+        "reviewed_by_user_id": None,
+        "reviewed_at": None,
+    }
+    normalized_control_trs = [{**tr_defaults, **row} for row in control_trs]
+    await session.execute(OpportunityTranslation.__table__.insert(), normalized_control_trs)
     await session.commit()
 
     await session.execute(text("ANALYZE opportunities"))
