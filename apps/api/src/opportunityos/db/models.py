@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -1568,5 +1569,18 @@ class OrganizerSubmission(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         CheckConstraint(
             "status IN ('draft', 'submitted', 'under_review', 'converted_to_candidate', 'rejected', 'spam')",
             name="ck_organizer_submissions_status",
+        ),
+        Index(
+            "uq_org_sub_active_dup",
+            "organizer_account_id",
+            "canonical_url",
+            "payload_hash",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('draft', 'submitted', 'under_review', 'converted_to_candidate')"
+            ),
+            sqlite_where=text(
+                "status IN ('draft', 'submitted', 'under_review', 'converted_to_candidate')"
+            ),
         ),
     )

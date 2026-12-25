@@ -475,3 +475,62 @@ async def test_phase7c5_migration_0011_organizer_tables_and_constraints(pg_sessi
     if stored_user is not None:
         await pg_session.delete(stored_user)
     await pg_session.commit()
+
+
+async def test_phase821_concurrent_duplicate_active_submission_blocked(pg_session: AsyncSession):
+    import asyncio
+
+    from opportunityos.db.models import OrganizerAccount, OrganizerSubmission, User
+
+    # Verify partial unique index exists
+    indexes = set(
+        (
+            await pg_session.scalars(
+                text("SELECT indexname FROM pg_indexes WHERE tablename = 'organizer_submissions'")
+            )
+        ).all()
+    )
+    assert "uq_org_sub_active_dup" in indexes
+
+    uid = "66666666-6666-4666-8666-66666666ffff"
+    user = User(id=uid, email="pg-conc-org@example.org", role="user")
+    pg_session.add(user)
+    await pg_session.flush()
+    acct = OrganizerAccount(user_id=uid, organization_name="Conc Org", identity_status="unverified")
+    pg_session.add(acct)
+    await pg_session.flush()
+    acct_id = acct.id
+    await pg_session.commit()
+
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def insert_once(idx: int) -> str:
+        async with factory() as s:
+            sub = OrganizerSubmission(
+                organizer_account_id=acct_id,
+                submitted_by_user_id=uid,
+                title="Concurrent Hack",
+                official_url="https://conc.example.org/hack",
+                canonical_url="https://conc.example.org/hack",
+                payload_hash="b" * 64,
+                status="submitted",
+            )
+            s.add(sub)
+            try:
+                await s.commit()
+                return f"ok-{idx}"
+            except IntegrityError:
+                await s.rollback()
+                return f"dup-{idx}"
+
+    results = await asyncio.gather(insert_once(1), insert_once(2))
+    assert sum(1 for r in results if r.startswith("ok-")) == 1
+    assert sum(1 for r in results if r.startswith("dup-")) == 1
+
+    # Clean up
+    await engine.dispose()
+    stored_user = await pg_session.get(User, uid)
+    if stored_user is not None:
+        await pg_session.delete(stored_user)
+    await pg_session.commit()

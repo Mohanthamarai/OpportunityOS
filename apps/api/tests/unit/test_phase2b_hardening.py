@@ -138,7 +138,13 @@ async def test_runner_enforces_rate_limiter_before_fetch(db_session: AsyncSessio
 
 
 def test_production_never_uses_in_memory_rate_limiter():
-    prod_settings = Settings(app_env="production", allow_in_memory_rate_limiter=True)
+    from pydantic import ValidationError
+
+    # Phase 8.2.1: forbidden outright at Settings validation time in production/staging
+    with pytest.raises(ValidationError):
+        Settings(app_env="production", allow_in_memory_rate_limiter=True)
+
+    prod_settings = Settings(app_env="production", allow_in_memory_rate_limiter=False)
     with (
         patch("opportunityos.workers.tasks.ingestion.get_settings", return_value=prod_settings),
         patch("opportunityos.workers.tasks.ingestion.aioredis.from_url") as mock_redis,

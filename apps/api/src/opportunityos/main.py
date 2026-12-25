@@ -24,7 +24,12 @@ from opportunityos.modules.verification.router import reviews_router
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     configure_logging(settings.app_log_level)
-    yield
+    try:
+        yield
+    finally:
+        from opportunityos.modules.organizers.router import close_shared_redis_client
+
+        await close_shared_redis_client()
 
 
 def create_app() -> FastAPI:

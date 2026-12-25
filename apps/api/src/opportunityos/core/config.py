@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,8 +26,19 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str | None = None
-    # Explicit dev-only opt-in; production/staging MUST use Redis and fail closed if unavailable.
+    # Explicit dev/test-only opt-in; production/staging MUST use Redis and fail closed if unavailable.
     allow_in_memory_rate_limiter: bool = False
+    redis_pool_max_connections: int = 20
+
+    # Organizer submission token-bucket parameters (burst capacity + sustained refill rate per minute).
+    # Note: these are token-bucket limits, NOT strict fixed-window hourly quotas.
+    organizer_sub_user_burst: int = 5
+    organizer_sub_user_rpm: int = 1
+    organizer_sub_ip_burst: int = 20
+    organizer_sub_ip_rpm: int = 1
+
+    # Reverse-proxy IP addresses allowed to supply X-Forwarded-For (empty = use direct peer only).
+    trusted_proxy_ips: list[str] = Field(default_factory=list)
 
     supabase_url: str | None = None
     supabase_jwt_secret: str | None = None
@@ -50,6 +61,15 @@ class Settings(BaseSettings):
     ai_max_concurrency: int = 4
     ai_input_cost_per_1m_usd: float | None = None
     ai_output_cost_per_1m_usd: float | None = None
+
+    @model_validator(mode="after")
+    def validate_rate_limiter_policy(self) -> "Settings":
+        if self.app_env in {"production", "staging"} and self.allow_in_memory_rate_limiter:
+            raise ValueError(
+                "allow_in_memory_rate_limiter=True is forbidden in production and staging; "
+                "configure Redis for distributed rate limiting."
+            )
+        return self
 
     @property
     def resolved_jwt_issuer(self) -> str | None:

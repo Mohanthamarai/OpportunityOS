@@ -17,9 +17,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from opportunityos.core.config import get_settings
+from opportunityos.core.config import Settings, get_settings
 from opportunityos.core.rate_limit import AsyncTokenBucketLimiter
 from opportunityos.core.security import (
     AuthenticatedPrincipal,
@@ -46,9 +47,54 @@ from opportunityos.modules.intelligence.language import normalize_bcp47_tag
 organizers_router = APIRouter(prefix="/organizer", tags=["organizer-submissions"])
 admin_organizers_router = APIRouter(prefix="/admin/organizers", tags=["admin-organizers"])
 
-# Local fallback limiter used ONLY in dev/test when allow_in_memory_rate_limiter=True.
+# Local fallback limiter used ONLY in dev/test (never in production/staging).
 _local_submission_limiter = AsyncTokenBucketLimiter()
+_shared_redis_client = None
 _OPEN_SUBMISSION_STATUSES = ("draft", "submitted", "under_review", "converted_to_candidate")
+
+
+def _get_shared_redis_client(settings: Settings):
+    """Lazily create a shared bounded async Redis client for this worker process."""
+    global _shared_redis_client
+    if _shared_redis_client is None:
+        import redis.asyncio as aioredis
+
+        pool = aioredis.ConnectionPool.from_url(
+            settings.redis_url,
+            max_connections=settings.redis_pool_max_connections,
+            decode_responses=True,
+        )
+        _shared_redis_client = aioredis.Redis(connection_pool=pool)
+    return _shared_redis_client
+
+
+async def close_shared_redis_client() -> None:
+    """Close shared Redis client and underlying pool cleanly on shutdown."""
+    global _shared_redis_client
+    if _shared_redis_client is not None:
+        client = _shared_redis_client
+        _shared_redis_client = None
+        await client.aclose()
+
+
+def _resolve_client_ip(request: Request, settings: Settings) -> str:
+    """Resolve client IP without trusting spoofable forwarded headers.
+
+    Uses direct peer IP by default. Honors ``X-Forwarded-For`` ONLY when the
+    immediate peer IP is listed in ``settings.trusted_proxy_ips``, selecting the
+    rightmost untrusted hop.
+    """
+    direct_peer = request.client.host if request.client else "unknown"
+    trusted = set(settings.trusted_proxy_ips or [])
+    if not trusted or direct_peer not in trusted:
+        return direct_peer
+
+    xff = request.headers.get("x-forwarded-for", "")
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    for hop in reversed(hops):
+        if hop not in trusted:
+            return hop
+    return direct_peer
 
 
 async def _enforce_submission_rate_limit(
@@ -56,40 +102,40 @@ async def _enforce_submission_rate_limit(
     user_id: str,
     client_ip: str,
 ) -> None:
-    """Enforce per-user (5/hr burst) and per-IP (20/hr burst) submission limits.
+    """Enforce per-user and per-IP token-bucket limits (burst capacity + refill rpm).
 
-    In staging/production, Redis-backed limiting MUST be used (fail-closed if unavailable).
+    Note: these are token-bucket limits, NOT strict fixed-window hourly quotas.
+    In staging/production, Redis-backed limiting is mandatory and fails closed (HTTP 503).
     """
     settings = get_settings()
-    if settings.app_env in {"production", "staging"} and not settings.allow_in_memory_rate_limiter:
+    if settings.app_env in {"production", "staging"}:
         from opportunityos.core.rate_limit import RedisTokenBucketLimiter
 
         try:
-            import redis.asyncio as aioredis
-
-            client = aioredis.from_url(settings.redis_url, decode_responses=True)
-            try:
-                limiter = RedisTokenBucketLimiter(client)
-                user_dec = await limiter.try_acquire(
-                    f"org_sub:user:{user_id}", rate_per_minute=1, burst=5
+            client = _get_shared_redis_client(settings)
+            limiter = RedisTokenBucketLimiter(client)
+            user_dec = await limiter.try_acquire(
+                f"org_sub:user:{user_id}",
+                rate_per_minute=settings.organizer_sub_user_rpm,
+                burst=settings.organizer_sub_user_burst,
+            )
+            if not user_dec.allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Submission rate limit exceeded for account.",
+                    headers={"Retry-After": str(max(1, int(user_dec.retry_after_seconds)))},
                 )
-                if not user_dec.allowed:
-                    raise HTTPException(
-                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail="Submission rate limit exceeded for account.",
-                        headers={"Retry-After": str(max(1, int(user_dec.retry_after_seconds)))},
-                    )
-                ip_dec = await limiter.try_acquire(
-                    f"org_sub:ip:{client_ip}", rate_per_minute=1, burst=20
+            ip_dec = await limiter.try_acquire(
+                f"org_sub:ip:{client_ip}",
+                rate_per_minute=settings.organizer_sub_ip_rpm,
+                burst=settings.organizer_sub_ip_burst,
+            )
+            if not ip_dec.allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Submission rate limit exceeded for IP address.",
+                    headers={"Retry-After": str(max(1, int(ip_dec.retry_after_seconds)))},
                 )
-                if not ip_dec.allowed:
-                    raise HTTPException(
-                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail="Submission rate limit exceeded for IP address.",
-                        headers={"Retry-After": str(max(1, int(ip_dec.retry_after_seconds)))},
-                    )
-            finally:
-                await client.aclose()
         except HTTPException:
             raise
         except Exception as exc:
@@ -100,7 +146,9 @@ async def _enforce_submission_rate_limit(
         return
 
     user_dec = await _local_submission_limiter.try_acquire(
-        f"org_sub:user:{user_id}", rate_per_minute=1, burst=5
+        f"org_sub:user:{user_id}",
+        rate_per_minute=settings.organizer_sub_user_rpm,
+        burst=settings.organizer_sub_user_burst,
     )
     if not user_dec.allowed:
         raise HTTPException(
@@ -109,7 +157,9 @@ async def _enforce_submission_rate_limit(
             headers={"Retry-After": str(max(1, int(user_dec.retry_after_seconds)))},
         )
     ip_dec = await _local_submission_limiter.try_acquire(
-        f"org_sub:ip:{client_ip}", rate_per_minute=1, burst=20
+        f"org_sub:ip:{client_ip}",
+        rate_per_minute=settings.organizer_sub_ip_rpm,
+        burst=settings.organizer_sub_ip_burst,
     )
     if not ip_dec.allowed:
         raise HTTPException(
@@ -243,7 +293,7 @@ async def create_submission(
     principal: AuthenticatedPrincipal = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> OrganizerSubmissionOut:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _resolve_client_ip(request, get_settings())
     await _enforce_submission_rate_limit(user_id=principal.user_id, client_ip=client_ip)
 
     canon_official = _validate_submitted_url(body.official_url)
@@ -334,7 +384,14 @@ async def create_submission(
         status="submitted",
     )
     session.add(submission)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An identical submission is already active for this opportunity URL.",
+        ) from exc
 
     session.add(
         AuditLog(

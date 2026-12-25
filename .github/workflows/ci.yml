@@ -55,6 +55,9 @@ jobs:
           uv run alembic upgrade 0011_phase7c_organizer_submissions
           uv run alembic downgrade 0010_phase7c_multilingual_search
           uv run alembic upgrade 0011_phase7c_organizer_submissions
+          uv run alembic upgrade 0012_phase8_org_dup_unique_idx
+          uv run alembic downgrade 0011_phase7c_organizer_submissions
+          uv run alembic upgrade 0012_phase8_org_dup_unique_idx
           uv run alembic downgrade base
           uv run alembic upgrade head
       - name: Seed canonical categories
