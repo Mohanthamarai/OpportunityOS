@@ -1,11 +1,30 @@
-name: Search Benchmark (Phase 7C.3.4)
+name: Search Benchmark (Phase 8.5)
+
+permissions:
+  contents: read
 
 on:
   workflow_dispatch:
+    inputs:
+      preset:
+        description: "Dataset size preset"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - standard
+          - extended
+          - both
+      requests_per_level:
+        description: "Requests per concurrency level (1,5,10,25,50)"
+        required: false
+        default: "60"
+        type: string
   push:
     branches: [main]
     paths:
       - ".github/workflows/search-benchmark.yml"
+      - "apps/api/scripts/benchmark_multilingual_search.py"
 
 jobs:
   benchmark:
@@ -35,191 +54,53 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen --extra dev
-      - name: Migrate & seed categories
+      - name: Migrate & seed canonical categories
         run: |
           uv run alembic upgrade head
           uv run python -m opportunityos.db.seed_categories
-      - name: Run 10k opportunity / 5k translation search benchmark
+      - name: Run Standard Benchmark (50k opportunities / 25k translations)
+        if: github.event_name == 'push' || inputs.preset == 'standard' || inputs.preset == 'both'
+        run: |
+          uv run python scripts/benchmark_multilingual_search.py \
+            --opportunities 50000 \
+            --translations 25000 \
+            --seed 8502026 \
+            --concurrency "1,5,10,25,50" \
+            --requests-per-level "${{ inputs.requests_per_level || '60' }}" \
+            --output-dir /tmp/phase85_50k
+      - name: Run Extended Benchmark (100k opportunities / 50k translations)
+        if: github.event_name == 'push' || inputs.preset == 'extended' || inputs.preset == 'both'
+        run: |
+          uv run python scripts/benchmark_multilingual_search.py \
+            --opportunities 100000 \
+            --translations 50000 \
+            --seed 8502027 \
+            --concurrency "1,5,10,25,50" \
+            --requests-per-level "${{ inputs.requests_per_level || '60' }}" \
+            --output-dir /tmp/phase85_100k
+      - name: Upload benchmark JSON, nested EXPLAIN plans & summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-8-5-search-benchmark-artifacts
+          path: |
+            /tmp/phase85_50k/
+            /tmp/phase85_100k/
+          retention-days: 30
+      - name: Clean up disposable benchmark data
+        if: always()
         run: |
           uv run python - <<'PY'
-          import asyncio, json, math, os, statistics, time
-          from datetime import UTC, datetime, timedelta
-          from httpx import ASGITransport, AsyncClient
-          from sqlalchemy import select, text
-          from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-          from opportunityos.db.models import Category, Opportunity, OpportunityTranslation
-          from opportunityos.db.session import get_db_session
-          from opportunityos.main import create_app
+          import asyncio, os
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import create_async_engine
 
-          async def main():
+          async def cleanup():
               engine = create_async_engine(os.environ["DATABASE_URL"])
-              factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
-              now = datetime(2027, 1, 15, tzinfo=UTC)
-
-              langs = [
-                  ("en", "Global Quantum Scholarship", "Open international research fellowship.", "Annual cohort covering tuition and mentoring."),
-                  ("es", "Beca de Energía Solar", "Convocatoria global de innovación.", "Financiamiento para estudiantes y jóvenes investigadores."),
-                  ("fr", "Bourse d'Innovation Numérique", "Résumé du programme international.", "Ouverte aux étudiants en sciences et technologie."),
-                  ("ta", "இளைஞர் உதவித்தொகை திட்டம்", "மாணவர்களுக்கு திறந்த வாய்ப்பு.", "ஆராய்ச்சி மற்றும் தொழில்நுட்ப மேம்பாட்டு உதவி."),
-                  ("hi", "वैश्विक छात्रवृत्ति कार्यक्रम", "छात्रों के लिए खुला अवसर।", "विज्ञान और नवाचार के लिए पूर्ण सहयोग।"),
-                  ("ar", "منحة دراسية عالمية", "مفتوحة للطلاب والباحثين.", "برنامج دولي للابتكار والتكنولوجيا."),
-                  ("ja", "国際 AI 奨学金プログラム", "学生向け研究フェローシップ。", "年間コホートとメンタリング支援。"),
-                  ("zh", "全球人工智能奖学金", "面向全球学生和研究人员。", "提供学费资助和导师指导。"),
-                  ("ko", "글로벌 인공지능 장학금", "전 세계 학생 대상 프로그램.", "연구 및 혁신 프로젝트 지원."),
-                  ("th", "ทุนการศึกษาด้านพลังงาน", "เปิดรับนักศึกษานานาชาติ", "โครงการวิจัยและพัฒนานวัตกรรม"),
-              ]
-              countries = ["US", "DE", "IN", "FR", "ES", "JP", "CN", "KR", "TH", "GB"]
-
-              async with factory() as session:
-                  cats = (await session.scalars(select(Category))).all()
-                  cat_ids = [c.id for c in cats]
-
-                  # Bulk insert 10,000 deterministic opportunities (~80% published/verified, ~20% excluded)
-                  opp_rows = []
-                  for i in range(10000):
-                      lang, base_t, base_s, base_d = langs[i % len(langs)]
-                      is_pub = (i % 5) != 0
-                      opp_rows.append({
-                          "id": f"00000000-0000-4000-8000-{i:012d}",
-                          "category_id": cat_ids[i % len(cat_ids)],
-                          "canonical_slug": f"bench-opp-{i}",
-                          "title": f"{base_t} #{i}",
-                          "summary": f"{base_s} Cohort {i}.",
-                          "description": f"{base_d} Track {i % 7}.",
-                          "language_code": lang,
-                          "country_code": countries[i % len(countries)],
-                          "is_global": (i % 3 == 0),
-                          "deadline_at": now + timedelta(days=(i % 180) + 1),
-                          "verification_status": "verified" if is_pub else "pending_review",
-                          "lifecycle_status": "open" if is_pub else "draft",
-                          "is_published": is_pub,
-                          "version": 1,
-                          "created_at": now,
-                          "updated_at": now,
-                      })
-                  for start in range(0, len(opp_rows), 1000):
-                      await session.execute(
-                          Opportunity.__table__.insert(), opp_rows[start:start+1000]
-                      )
-
-                  # Bulk insert 5,000 deterministic translations (mix of official/human/ai_reviewed/ai_unreviewed & stale)
-                  tr_rows = []
-                  for i in range(5000):
-                      opp_idx = i * 2
-                      src_lang = langs[(i + 1) % len(langs)][0]
-                      tr_source = (
-                          "human" if i % 4 == 0
-                          else "ai_reviewed" if i % 4 == 1
-                          else "official" if i % 4 == 2
-                          else "ai_unreviewed"
-                      )
-                      is_stale = (i % 10 == 0)
-                      marker = "QuantiqueUniq" if i == 100 else (
-                          "StaleOnlyMarker" if (i == 10 and is_stale) else (
-                          "UnrevOnlyMarker" if (i == 3 and tr_source == "ai_unreviewed") else ""
-                      ))
-                      tr_title = f"{langs[(i + 1) % len(langs)][1]} TR {i} {marker}".strip()
-                      tr_rows.append({
-                          "id": f"10000000-0000-4000-8000-{i:012d}",
-                          "opportunity_id": f"00000000-0000-4000-8000-{opp_idx:012d}",
-                          "language_code": src_lang,
-                          "title": tr_title,
-                          "summary": f"{langs[(i + 1) % len(langs)][2]} TR {i}.",
-                          "description": f"{langs[(i + 1) % len(langs)][3]} TR {i}.",
-                          "translation_source": tr_source,
-                          "is_stale": is_stale,
-                          "updated_at": now,
-                      })
-                  for start in range(0, len(tr_rows), 1000):
-                      await session.execute(
-                          OpportunityTranslation.__table__.insert(), tr_rows[start:start+1000]
-                      )
-                  await session.commit()
-                  await session.execute(text("ANALYZE opportunities"))
-                  await session.execute(text("ANALYZE opportunity_translations"))
-
-                  # Run HTTP API benchmark (5 warm-up + 20 measured repetitions)
-                  app = create_app()
-                  async def override_db():
-                      yield session
-                  app.dependency_overrides[get_db_session] = override_db
-
-                  bench_queries = [
-                      ("en_title_fts", {"q": "Quantum"}),
-                      ("es_unaccent_fts", {"q": "Energia"}),
-                      ("fr_unaccent_fts", {"q": "Resume"}),
-                      ("ta_unicode", {"q": "உதவித்தொகை"}),
-                      ("hi_unicode", {"q": "छात्रवृत्ति"}),
-                      ("ar_unicode", {"q": "منحة"}),
-                      ("ja_substring", {"q": "奨学金"}),
-                      ("zh_substring", {"q": "奖学金"}),
-                      ("ko_substring", {"q": "장학금"}),
-                      ("th_substring", {"q": "ทุนการศึกษา"}),
-                      ("tr_only_reviewed", {"q": "QuantiqueUniq"}),
-                      ("no_result", {"q": "zzzznonexistenttoken999"}),
-                      ("cjk_short_2char", {"q": "AI"}),
-                      ("cjk_short_kanji", {"q": "奨学"}),
-                  ]
-
-                  results = {"dataset": {"opportunities": 10000, "translations": 5000}, "latencies": {}, "plans": {}, "trust_checks": {}}
-                  async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                      # Trust checks
-                      results["trust_checks"]["stale_excluded"] = (await client.get("/api/v1/search", params={"q": "StaleOnlyMarker"})).json()["total"] == 0
-                      results["trust_checks"]["unreviewed_excluded"] = (await client.get("/api/v1/search", params={"q": "UnrevOnlyMarker"})).json()["total"] == 0
-                      tr_hit = (await client.get("/api/v1/search", params={"q": "QuantiqueUniq"})).json()
-                      results["trust_checks"]["tr_only_total_eq_1"] = tr_hit["total"] == 1
-                      results["trust_checks"]["tr_only_overlay_present"] = (
-                          tr_hit["total"] == 1 and tr_hit["items"][0]["matched_translation_title"] is not None
-                      )
-
-                      for name, params in bench_queries:
-                          for _ in range(5):
-                              await client.get("/api/v1/search", params=params)
-                          times_ms = []
-                          total_hits = 0
-                          for _ in range(20):
-                              t0 = time.perf_counter()
-                              r = await client.get("/api/v1/search", params=params)
-                              times_ms.append((time.perf_counter() - t0) * 1000.0)
-                              total_hits = r.json()["total"]
-                          times_ms.sort()
-                          p50 = statistics.median(times_ms)
-                          p95 = times_ms[max(0, math.ceil(0.95 * len(times_ms)) - 1)]
-                          results["latencies"][name] = {
-                              "query": params["q"],
-                              "total": total_hits,
-                              "p50_ms": round(p50, 2),
-                              "p95_ms": round(p95, 2),
-                          }
-
-                  # Capture EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) for key SQL shapes
-                  explain_sqls = {
-                      "fts_quantum": "SELECT id, title FROM opportunities WHERE is_published = TRUE AND verification_status = 'verified' AND search_vector @@ websearch_to_tsquery('simple', unaccent('Quantum')) LIMIT 20",
-                      "fts_unaccent_es": "SELECT id, title FROM opportunities WHERE is_published = TRUE AND verification_status = 'verified' AND search_vector @@ websearch_to_tsquery('simple', unaccent('Energia')) LIMIT 20",
-                      "fts_tr_exists_quantique": "SELECT o.id FROM opportunities o WHERE o.is_published = TRUE AND o.verification_status = 'verified' AND (o.search_vector @@ websearch_to_tsquery('simple', unaccent('QuantiqueUniq')) OR EXISTS (SELECT 1 FROM opportunity_translations t WHERE t.opportunity_id = o.id AND t.is_stale = FALSE AND t.translation_source IN ('official','human','ai_reviewed') AND t.search_vector @@ websearch_to_tsquery('simple', unaccent('QuantiqueUniq')))) LIMIT 20",
-                      "cjk_ilike_ja_3char": "SELECT id, title FROM opportunities WHERE is_published = TRUE AND verification_status = 'verified' AND (title ILIKE '%奨学金%' OR summary ILIKE '%奨学金%' OR description ILIKE '%奨学金%') LIMIT 20",
-                      "cjk_ilike_ja_2char": "SELECT id, title FROM opportunities WHERE is_published = TRUE AND verification_status = 'verified' AND (title ILIKE '%奨学%' OR summary ILIKE '%奨学%' OR description ILIKE '%奨学%') LIMIT 20",
-                  }
-                  for key, sql in explain_sqls.items():
-                      raw = await session.scalar(text(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}"))
-                      plan_obj = raw[0] if isinstance(raw, list) else json.loads(raw)[0]
-                      root = plan_obj["Plan"]
-                      results["plans"][key] = {
-                          "planning_time_ms": plan_obj.get("Planning Time"),
-                          "execution_time_ms": plan_obj.get("Execution Time"),
-                          "node_type": root.get("Node Type"),
-                          "plan_rows": root.get("Plan Rows"),
-                          "actual_rows": root.get("Actual Rows"),
-                          "shared_hit_blocks": root.get("Shared Hit Blocks"),
-                          "shared_read_blocks": root.get("Shared Read Blocks"),
-                          "raw_plan": root,
-                      }
-
-                  print("BENCH_JSON_START")
-                  print(json.dumps(results))
-                  print("BENCH_JSON_END")
-
+              async with engine.begin() as conn:
+                  await conn.execute(text("TRUNCATE TABLE opportunity_translations, opportunities CASCADE"))
               await engine.dispose()
+              print("Benchmark tables cleaned.")
 
-          asyncio.run(main())
+          asyncio.run(cleanup())
           PY
