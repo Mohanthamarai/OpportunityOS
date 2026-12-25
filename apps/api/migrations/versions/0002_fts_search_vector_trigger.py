@@ -34,9 +34,9 @@ def upgrade() -> None:
         """
     )
 
+    op.execute("DROP TRIGGER IF EXISTS trg_opportunities_search_vector ON opportunities;")
     op.execute(
         """
-        DROP TRIGGER IF EXISTS trg_opportunities_search_vector ON opportunities;
         CREATE TRIGGER trg_opportunities_search_vector
         BEFORE INSERT OR UPDATE OF title, summary, description
         ON opportunities
