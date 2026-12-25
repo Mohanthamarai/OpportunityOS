@@ -146,8 +146,9 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
     )
     pg_session.add(good)
     await pg_session.flush()
+    good_id = good.id
     rule = OpportunityEligibilityCountry(
-        opportunity_id=good.id, country_code="US", rule_type="included"
+        opportunity_id=good_id, country_code="US", rule_type="included"
     )
     pg_session.add(rule)
     await pg_session.commit()
@@ -155,7 +156,7 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
     # Duplicate (opportunity_id, country_code) rejected
     pg_session.add(
         OpportunityEligibilityCountry(
-            opportunity_id=good.id, country_code="US", rule_type="excluded"
+            opportunity_id=good_id, country_code="US", rule_type="excluded"
         )
     )
     with pytest.raises(IntegrityError):
@@ -176,5 +177,7 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
     assert "ix_opp_eligibility_country_rule_opp" in elig_indexes
     assert "ix_opportunity_eligibility_countries_opportunity_id" in elig_indexes
 
-    await pg_session.delete(good)
+    stored_good = await pg_session.get(Opportunity, good_id)
+    assert stored_good is not None
+    await pg_session.delete(stored_good)
     await pg_session.commit()
