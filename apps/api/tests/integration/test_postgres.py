@@ -51,10 +51,11 @@ async def test_extensions_and_gin_indexes_exist(pg_session: AsyncSession):
 async def test_fts_trigger_ranking_constraints_and_nulls(pg_session: AsyncSession):
     cat = await pg_session.scalar(select(Category).where(Category.slug == "scholarship"))
     assert cat is not None
+    category_id = cat.id
 
     # Publish constraint enforced on PostgreSQL
     bad = Opportunity(
-        category_id=cat.id,
+        category_id=category_id,
         canonical_slug="pg-test-unverified-published",
         title="Illegal",
         verification_status="pending_review",
@@ -67,7 +68,7 @@ async def test_fts_trigger_ranking_constraints_and_nulls(pg_session: AsyncSessio
     await pg_session.rollback()
 
     title_hit = Opportunity(
-        category_id=cat.id,
+        category_id=category_id,
         canonical_slug="pg-fts-title-hit",
         title="Global Robotics Fellowship",
         summary="Open to undergraduate students.",
@@ -77,7 +78,7 @@ async def test_fts_trigger_ranking_constraints_and_nulls(pg_session: AsyncSessio
         is_published=True,
     )
     desc_hit = Opportunity(
-        category_id=cat.id,
+        category_id=category_id,
         canonical_slug="pg-fts-desc-hit",
         title="International Science Program",
         summary="Cross-disciplinary initiative.",
@@ -119,10 +120,11 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
 
     cat = await pg_session.scalar(select(Category).where(Category.slug == "scholarship"))
     assert cat is not None
+    category_id = cat.id
 
     # Positive fee without currency rejected by PostgreSQL CHECK constraint
     bad_fee = Opportunity(
-        category_id=cat.id,
+        category_id=category_id,
         canonical_slug="pg-0008-bad-fee",
         title="Bad Fee",
         fee_amount=Decimal("25.00"),
@@ -135,7 +137,7 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
 
     # Valid zero fee with NULL currency + original_deadline_text + eligibility row
     good = Opportunity(
-        category_id=cat.id,
+        category_id=category_id,
         canonical_slug="pg-0008-good",
         title="Good 0008 Opp",
         fee_amount=Decimal("0.00"),
