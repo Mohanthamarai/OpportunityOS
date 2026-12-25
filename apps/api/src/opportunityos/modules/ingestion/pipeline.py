@@ -16,19 +16,46 @@ from opportunityos.modules.ingestion.snapshot_store import SnapshotStorage
 from opportunityos.modules.intelligence.language import normalize_bcp47_tag
 
 
-def _extract_header_language_tag(headers: dict[str, str] | None) -> str | None:
-    """Extract first valid BCP 47 subset tag from HTTP Content-Language header."""
+def _extract_http_content_languages(
+    headers: dict[str, str] | None,
+) -> tuple[str | None, list[str]]:
+    """Extract raw HTTP Content-Language header and ALL listed language tags.
+
+    IMPORTANT: HTTP Content-Language describes the intended audience (RFC 9110 §8.5),
+    NOT the authoritative language of the opportunity text. It must never be copied
+    directly into ``RawSnapshot.source_language_tag`` or take only the first value.
+    """
     if not headers:
-        return None
-    raw = None
+        return None, []
+    raw_value: str | None = None
     for k, v in headers.items():
-        if k.lower() == "content-language" and v:
-            raw = str(v).split(",")[0].strip()
+        if k.lower() == "content-language" and v is not None:
+            text = str(v).strip()
+            if text:
+                raw_value = text
             break
-    if not raw:
+    if not raw_value:
+        return None, []
+
+    parsed_tags: list[str] = []
+    for part in raw_value.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            norm = normalize_bcp47_tag(token)
+        except ValueError:
+            norm = None
+        if norm and norm not in parsed_tags:
+            parsed_tags.append(norm)
+    return raw_value, parsed_tags
+
+
+def _normalize_source_language(tag: str | None) -> str | None:
+    if not tag:
         return None
     try:
-        return normalize_bcp47_tag(raw)
+        return normalize_bcp47_tag(tag)
     except ValueError:
         return None
 
@@ -78,6 +105,11 @@ async def stage_candidate(
     """
     now = datetime.now(UTC)
 
+    http_content_lang_raw, http_content_langs = _extract_http_content_languages(
+        payload.response_headers
+    )
+    explicit_source_lang = _normalize_source_language(candidate.language_code)
+
     # 1. Immutable snapshot storage (deduplicated by source_id + canonical_url + content_hash)
     existing_snap = await session.scalar(
         select(RawSnapshot).where(
@@ -109,7 +141,9 @@ async def stage_candidate(
             http_status=payload.http_status,
             etag=payload.etag,
             last_modified_header=payload.last_modified,
-            source_language_tag=_extract_header_language_tag(payload.response_headers),
+            # Populate ONLY from explicit opportunity/source-record language metadata,
+            # NEVER from HTTP Content-Language intended-audience header.
+            source_language_tag=explicit_source_lang,
             fetched_at=payload.fetched_at,
         )
         session.add(snapshot)
@@ -188,7 +222,7 @@ async def stage_candidate(
         application_url=candidate.application_url,
         category_slugs_json=candidate.category_slugs,
         # Preserve legacy NOT NULL compatibility; authoritative provenance stored in raw_metadata_json.
-        language_code=candidate.language_code or "en",
+        language_code=explicit_source_lang or "en",
         format=candidate.format,
         country_code=candidate.country_code,
         region=candidate.region,
@@ -212,8 +246,11 @@ async def stage_candidate(
         parser_version=candidate.parser_version,
         raw_metadata_json={
             **(candidate.raw_metadata or {}),
-            "language_provenance": "source_declared" if candidate.language_code else "unknown",
-            "source_language_tag": candidate.language_code,
+            "language_provenance": "source_declared" if explicit_source_lang else "unknown",
+            "language_is_compatibility_default": explicit_source_lang is None,
+            "source_language_tag": explicit_source_lang,
+            "http_content_language_raw": http_content_lang_raw,
+            "http_content_languages": http_content_langs,
         },
         status=candidate_status,
         is_published=False,

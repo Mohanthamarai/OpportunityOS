@@ -103,6 +103,7 @@ async def test_translation_provenance_staleness_and_verification_isolation(
         db_session,
         opportunity=opp,
         target_language="zh_hans_cn",
+        source_language_tag="en",
         title="全球青年奖学金",
         summary="面向学生开放。",
         translation_source="ai_unreviewed",
@@ -239,14 +240,158 @@ def test_eu_connector_preserves_bcp47_tag_without_12_char_truncation():
     assert EuFundingTendersConnector._normalize_language(None) is None
 
 
-def test_raw_snapshot_content_language_header_extraction():
-    from opportunityos.modules.ingestion.pipeline import _extract_header_language_tag
+def test_http_content_language_preserves_all_tags_and_never_sets_source_language():
+    from opportunityos.modules.ingestion.pipeline import _extract_http_content_languages
 
-    assert _extract_header_language_tag({"Content-Language": "zh_hans_cn, en"}) == "zh-Hans-CN"
-    assert _extract_header_language_tag({"content-language": "fr-CA"}) == "fr-CA"
-    assert _extract_header_language_tag({"Content-Language": "x-private"}) is None
-    assert _extract_header_language_tag({}) is None
-    assert _extract_header_language_tag(None) is None
+    # Multiple values preserved in full (never collapsed to first tag)
+    raw, tags = _extract_http_content_languages({"Content-Language": "mi, en, zh_hans_cn"})
+    assert raw == "mi, en, zh_hans_cn"
+    assert tags == ["mi", "en", "zh-Hans-CN"]
+
+    # Header with English does NOT turn French opportunity text into confirmed English
+    raw_en, tags_en = _extract_http_content_languages({"Content-Language": "en"})
+    assert raw_en == "en"
+    assert tags_en == ["en"]
+
+    # Missing and malformed headers handled cleanly
+    assert _extract_http_content_languages({}) == (None, [])
+    assert _extract_http_content_languages(None) == (None, [])
+    raw_bad, tags_bad = _extract_http_content_languages({"Content-Language": "x-private, 123"})
+    assert raw_bad == "x-private, 123"
+    assert tags_bad == []
+
+
+async def test_stage_candidate_keeps_http_content_language_separate_from_source_language(
+    db_session: AsyncSession, tmp_path
+):
+    from opportunityos.db.models import OpportunityCandidate, RawSnapshot, Source
+    from opportunityos.modules.connectors.base import NormalizedCandidate, RawFetchPayload
+    from opportunityos.modules.ingestion.normalize import sha256_bytes
+    from opportunityos.modules.ingestion.pipeline import stage_candidate
+    from opportunityos.modules.ingestion.snapshot_store import LocalFileSnapshotStore
+
+    source = Source(
+        name="French Test Portal",
+        connector_type="api",
+        base_url="https://example.org/api",
+        permission_status="official_api",
+        access_policy_approved=True,
+        is_enabled=False,
+    )
+    db_session.add(source)
+    await db_session.flush()
+
+    raw_bytes = b'{"title": "Bourse internationale de recherche"}'
+    content_hash = sha256_bytes(raw_bytes)
+    store = LocalFileSnapshotStore(tmp_path)
+
+    # Case 1: Content-Language: en with NO explicit source language on French text
+    payload1 = RawFetchPayload(
+        source_id=source.id,
+        source_url="https://example.org/opps/fr-1",
+        canonical_url="https://example.org/opps/fr-1",
+        content_type="application/json",
+        raw_bytes=raw_bytes,
+        content_hash=content_hash,
+        http_status=200,
+        fetched_at=datetime.now(UTC),
+        response_headers={"Content-Language": "en"},
+    )
+    cand1 = NormalizedCandidate(
+        source_id=source.id,
+        external_id="fr-1",
+        original_url=payload1.source_url,
+        canonical_url=payload1.canonical_url,
+        content_hash=content_hash,
+        connector_version="1.0.0",
+        parser_version="1.0.0",
+        title="Bourse internationale de recherche",
+        language_code=None,
+    )
+    res1 = await stage_candidate(
+        db_session, snapshot_store=store, payload=payload1, candidate=cand1
+    )
+    snap1 = await db_session.get(RawSnapshot, res1.snapshot_id)
+    staged1 = await db_session.get(OpportunityCandidate, res1.candidate_id)
+    assert snap1 is not None and snap1.source_language_tag is None
+    assert staged1 is not None
+    # Legacy NOT NULL column still populated for compatibility, explicitly flagged!
+    assert staged1.language_code == "en"
+    assert staged1.raw_metadata_json["language_provenance"] == "unknown"
+    assert staged1.raw_metadata_json["language_is_compatibility_default"] is True
+    assert staged1.raw_metadata_json["source_language_tag"] is None
+    assert staged1.raw_metadata_json["http_content_language_raw"] == "en"
+    assert staged1.raw_metadata_json["http_content_languages"] == ["en"]
+
+    # Case 2: Explicit connector language metadata ("fr") with HTTP Content-Language: mi, en
+    raw_bytes2 = b'{"title": "Programme de bourses", "lang": "fr"}'
+    hash2 = sha256_bytes(raw_bytes2)
+    payload2 = RawFetchPayload(
+        source_id=source.id,
+        source_url="https://example.org/opps/fr-2",
+        canonical_url="https://example.org/opps/fr-2",
+        content_type="application/json",
+        raw_bytes=raw_bytes2,
+        content_hash=hash2,
+        http_status=200,
+        fetched_at=datetime.now(UTC),
+        response_headers={"Content-Language": "mi, en"},
+    )
+    cand2 = NormalizedCandidate(
+        source_id=source.id,
+        external_id="fr-2",
+        original_url=payload2.source_url,
+        canonical_url=payload2.canonical_url,
+        content_hash=hash2,
+        connector_version="1.0.0",
+        parser_version="1.0.0",
+        title="Programme de bourses",
+        language_code="fr",
+    )
+    res2 = await stage_candidate(
+        db_session, snapshot_store=store, payload=payload2, candidate=cand2
+    )
+    snap2 = await db_session.get(RawSnapshot, res2.snapshot_id)
+    staged2 = await db_session.get(OpportunityCandidate, res2.candidate_id)
+    assert snap2 is not None and snap2.source_language_tag == "fr"
+    assert staged2 is not None
+    assert staged2.language_code == "fr"
+    assert staged2.raw_metadata_json["language_provenance"] == "source_declared"
+    assert staged2.raw_metadata_json["language_is_compatibility_default"] is False
+    assert staged2.raw_metadata_json["source_language_tag"] == "fr"
+    assert staged2.raw_metadata_json["http_content_languages"] == ["mi", "en"]
+
+
+async def test_translation_does_not_treat_compatibility_en_as_confirmed_source(
+    db_session: AsyncSession,
+):
+    cat = await db_session.scalar(select(Category).where(Category.slug == "scholarship"))
+    assert cat is not None
+    opp = Opportunity(
+        category_id=cat.id,
+        canonical_slug="phase7c24-compat-en",
+        title="Compatibility Default Opp",
+        language_code="en",  # legacy NOT NULL default — NOT confirmed
+        verification_status="verified",
+        is_published=True,
+    )
+    db_session.add(opp)
+    await db_session.commit()
+
+    tr = await upsert_translation(
+        db_session,
+        opportunity=opp,
+        target_language="es",
+        title="Oportunidad de compatibilidad",
+        translation_source="ai_unreviewed",
+        # source_language_tag intentionally omitted
+    )
+    await db_session.commit()
+    # Must remain None — NOT falsely stamped "en"
+    assert tr.source_language_tag is None
+    # Parent publication & verification status untouched
+    assert opp.verification_status == "verified"
+    assert opp.is_published is True
 
 
 async def test_decide_field_verification_atomically_invalidates_translations(

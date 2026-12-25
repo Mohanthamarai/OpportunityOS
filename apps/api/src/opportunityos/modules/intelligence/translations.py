@@ -37,6 +37,7 @@ async def upsert_translation(
     target_language: str,
     title: str,
     translation_source: str,
+    source_language_tag: str | None = None,
     summary: str | None = None,
     description: str | None = None,
     eligibility_summary: str | None = None,
@@ -67,7 +68,9 @@ async def upsert_translation(
         raise ValueError("target_language is required.")
 
     src_hash = compute_source_content_hash(opportunity)
-    src_lang = normalize_bcp47_tag(opportunity.language_code) if opportunity.language_code else None
+    # Never treat the legacy NOT NULL compatibility default ("en") on Opportunity.language_code
+    # as confirmed source language. Require explicit source_language_tag for authoritative provenance.
+    src_lang = normalize_bcp47_tag(source_language_tag) if source_language_tag else None
     now = datetime.now(UTC)
 
     existing = await session.scalar(
