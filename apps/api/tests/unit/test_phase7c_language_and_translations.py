@@ -67,6 +67,10 @@ def test_expanded_script_detection_and_cjk_flag():
     assert ur_res.uncertain is True
     zh_han_only = detect_language("奖学金申请")
     assert zh_han_only.language_code == "zh" and zh_han_only.uncertain is True
+    bn_res = detect_language("বৃত্তির আবেদন")
+    assert bn_res.language_code == "bn" and bn_res.uncertain is True
+    as_res = detect_language("বৃত্তিৰ আবেদন")
+    assert as_res.uncertain is True
 
     assert detect_language("bolsa de estudos com prazo de inscrição").language_code == "pt"
 
@@ -226,6 +230,115 @@ def test_eu_connector_preserves_bcp47_tag_without_12_char_truncation():
     from opportunityos.modules.connectors.eu_funding_tenders_api import EuFundingTendersConnector
 
     assert EuFundingTendersConnector._normalize_language("zh_hans_cn") == "zh-Hans-CN"
-    assert EuFundingTendersConnector._normalize_language("de-CH-1901-x-bad") == "en"
+    # Unsupported valid RFC 5646 extension / private-use / grandfathered tags MUST return None (not "en")
+    assert EuFundingTendersConnector._normalize_language("de-CH-1901-x-bad") is None
+    assert EuFundingTendersConnector._normalize_language("en-u-co-phonebk") is None
+    assert EuFundingTendersConnector._normalize_language("x-private") is None
+    assert EuFundingTendersConnector._normalize_language("i-klingon") is None
     assert EuFundingTendersConnector._normalize_language("sr-Latn-RS-ekavsk") == "sr-Latn-RS-ekavsk"
-    assert EuFundingTendersConnector._normalize_language(None) == "en"
+    assert EuFundingTendersConnector._normalize_language(None) is None
+
+
+def test_raw_snapshot_content_language_header_extraction():
+    from opportunityos.modules.ingestion.pipeline import _extract_header_language_tag
+
+    assert _extract_header_language_tag({"Content-Language": "zh_hans_cn, en"}) == "zh-Hans-CN"
+    assert _extract_header_language_tag({"content-language": "fr-CA"}) == "fr-CA"
+    assert _extract_header_language_tag({"Content-Language": "x-private"}) is None
+    assert _extract_header_language_tag({}) is None
+    assert _extract_header_language_tag(None) is None
+
+
+async def test_decide_field_verification_atomically_invalidates_translations(
+    db_session: AsyncSession,
+):
+    from opportunityos.db.models import FieldVerificationState
+    from opportunityos.modules.verification.service import (
+        ModerationError,
+        decide_field_verification,
+    )
+
+    cat = await db_session.scalar(select(Category).where(Category.slug == "scholarship"))
+    assert cat is not None
+    reviewer = User(
+        id="11111111-1111-4111-8111-11111111ddaa",
+        email="auto-stale-reviewer@example.org",
+        role="reviewer",
+    )
+    opp = Opportunity(
+        category_id=cat.id,
+        canonical_slug="phase7c-auto-stale-opp",
+        title="Original Title",
+        summary="Original Summary",
+        language_code="en",
+    )
+    db_session.add_all([reviewer, opp])
+    await db_session.flush()
+
+    fvs_title = FieldVerificationState(
+        opportunity_id=opp.id,
+        field_name="title",
+        proposed_value_json='"Original Title"',
+        status="pending",
+    )
+    fvs_deadline = FieldVerificationState(
+        opportunity_id=opp.id,
+        field_name="deadline_at",
+        proposed_value_json='"2027-06-01T00:00:00+00:00"',
+        status="pending",
+    )
+    db_session.add_all([fvs_title, fvs_deadline])
+    await db_session.commit()
+
+    tr = await upsert_translation(
+        db_session,
+        opportunity=opp,
+        target_language="es",
+        title="Título Original",
+        summary="Resumen Original",
+        translation_source="human",
+        reviewed_by_user_id=reviewer.id,
+        reviewed_at=datetime.now(UTC),
+    )
+    await db_session.commit()
+    assert tr.is_stale is False
+
+    # 1. Failed update (missing reason for correction) MUST NOT mark translation stale
+    with pytest.raises(ModerationError):
+        await decide_field_verification(
+            db_session,
+            field_state_id=fvs_title.id,
+            decision="verified",
+            actor_user_id=reviewer.id,
+            actor_role="reviewer",
+            corrected_value="Updated Title",
+            reason=None,
+        )
+    await db_session.refresh(tr)
+    assert tr.is_stale is False
+
+    # 2. Unrelated field verification (deadline_at) MUST NOT invalidate translation
+    await decide_field_verification(
+        db_session,
+        field_state_id=fvs_deadline.id,
+        decision="verified",
+        actor_user_id=reviewer.id,
+        actor_role="reviewer",
+    )
+    await db_session.refresh(tr)
+    assert tr.is_stale is False
+
+    # 3. Translatable field update via decide_field_verification MUST atomically mark stale
+    await decide_field_verification(
+        db_session,
+        field_state_id=fvs_title.id,
+        decision="verified",
+        actor_user_id=reviewer.id,
+        actor_role="reviewer",
+        corrected_value="Updated Title",
+        reason="Official source title amended.",
+    )
+    await db_session.refresh(opp)
+    await db_session.refresh(tr)
+    assert opp.title == "Updated Title"
+    assert tr.is_stale is True

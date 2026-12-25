@@ -93,7 +93,8 @@ def detect_language(text: str) -> LanguageDetectionResult:
     if any("\u0d00" <= ch <= "\u0d7f" for ch in text):
         return LanguageDetectionResult(language_code="ml", uncertain=False)
     if any("\u0980" <= ch <= "\u09ff" for ch in text):
-        return LanguageDetectionResult(language_code="bn", uncertain=False)
+        # Bengali script is shared (Bengali, Assamese, etc.) — always mark uncertain.
+        return LanguageDetectionResult(language_code="bn", uncertain=True)
     if any("\u0900" <= ch <= "\u097f" for ch in text):
         # Devanagari is shared (Hindi, Marathi, Nepali, etc.) — always mark uncertain.
         return LanguageDetectionResult(language_code="hi", uncertain=True)

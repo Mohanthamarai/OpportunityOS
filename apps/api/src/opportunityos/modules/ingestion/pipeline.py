@@ -13,6 +13,25 @@ from opportunityos.db.models import (
 from opportunityos.modules.connectors.base import NormalizedCandidate, RawFetchPayload
 from opportunityos.modules.deduplication.service import find_duplicate_match
 from opportunityos.modules.ingestion.snapshot_store import SnapshotStorage
+from opportunityos.modules.intelligence.language import normalize_bcp47_tag
+
+
+def _extract_header_language_tag(headers: dict[str, str] | None) -> str | None:
+    """Extract first valid BCP 47 subset tag from HTTP Content-Language header."""
+    if not headers:
+        return None
+    raw = None
+    for k, v in headers.items():
+        if k.lower() == "content-language" and v:
+            raw = str(v).split(",")[0].strip()
+            break
+    if not raw:
+        return None
+    try:
+        return normalize_bcp47_tag(raw)
+    except ValueError:
+        return None
+
 
 StageOutcome = Literal[
     "staged_new",
@@ -90,6 +109,7 @@ async def stage_candidate(
             http_status=payload.http_status,
             etag=payload.etag,
             last_modified_header=payload.last_modified,
+            source_language_tag=_extract_header_language_tag(payload.response_headers),
             fetched_at=payload.fetched_at,
         )
         session.add(snapshot)
@@ -167,7 +187,8 @@ async def stage_candidate(
         official_url=candidate.official_url,
         application_url=candidate.application_url,
         category_slugs_json=candidate.category_slugs,
-        language_code=candidate.language_code,
+        # Preserve legacy NOT NULL compatibility; authoritative provenance stored in raw_metadata_json.
+        language_code=candidate.language_code or "en",
         format=candidate.format,
         country_code=candidate.country_code,
         region=candidate.region,
@@ -189,7 +210,11 @@ async def stage_candidate(
         source_external_status=candidate.source_external_status,
         connector_version=candidate.connector_version,
         parser_version=candidate.parser_version,
-        raw_metadata_json=candidate.raw_metadata,
+        raw_metadata_json={
+            **(candidate.raw_metadata or {}),
+            "language_provenance": "source_declared" if candidate.language_code else "unknown",
+            "source_language_tag": candidate.language_code,
+        },
         status=candidate_status,
         is_published=False,
         duplicate_of_opportunity_id=match.opportunity_id,

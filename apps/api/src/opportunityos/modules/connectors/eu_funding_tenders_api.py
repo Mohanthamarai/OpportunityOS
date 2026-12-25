@@ -195,6 +195,7 @@ class EuFundingTendersConnector(BaseConnector):
         budget = normalize_decimal(_first_val(meta.get("budget")))
         canon_url = canonicalize_url(record.source_url) or record.source_url
 
+        raw_lang = _first_val(meta.get("language"))
         return NormalizedCandidate(
             source_id=payload.source_id,
             external_id=record.external_id,
@@ -209,7 +210,7 @@ class EuFundingTendersConnector(BaseConnector):
             official_url=canon_url,
             application_url=canon_url,
             category_slugs=list(self.config.default_category_slugs or ("grant",)),
-            language_code=self._normalize_language(_first_val(meta.get("language"))),
+            language_code=self._normalize_language(raw_lang),
             region="Europe",
             deadline_at=deadline_at,
             original_deadline_text=str(raw_deadline) if raw_deadline is not None else None,
@@ -219,6 +220,7 @@ class EuFundingTendersConnector(BaseConnector):
             source_external_status=status_label,
             raw_metadata={
                 "identifier": record.external_id,
+                "raw_language": str(raw_lang) if raw_lang is not None else None,
                 "programme": meta.get("frameworkProgramme") or meta.get("programme"),
                 "types_of_action": meta.get("typesOfAction"),
                 "raw_status_code": raw_status,
@@ -226,13 +228,13 @@ class EuFundingTendersConnector(BaseConnector):
         )
 
     @staticmethod
-    def _normalize_language(raw: object) -> str:
+    def _normalize_language(raw: object) -> str | None:
         if not raw:
-            return "en"
+            return None
         try:
-            return normalize_bcp47_tag(str(raw)) or "en"
+            return normalize_bcp47_tag(str(raw))
         except ValueError:
-            return "en"
+            return None
 
     async def health_check(self) -> ConnectorHealth:
         try:

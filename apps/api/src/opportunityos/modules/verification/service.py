@@ -23,6 +23,11 @@ from opportunityos.modules.ingestion.standards import (
     validate_country_code,
     validate_currency_code,
 )
+from opportunityos.modules.intelligence.translations import mark_stale_translations
+
+_TRANSLATABLE_OPP_FIELDS = frozenset(
+    {"title", "summary", "description", "eligibility_summary", "reward_summary"}
+)
 
 PUBLICATION_POLICY_VERSION = "v1.0"
 
@@ -103,6 +108,24 @@ async def decide_field_verification(
             fvs.canonical_value_json = json.dumps(corrected_value, default=str)
         elif fvs.proposed_value_json is not None:
             fvs.canonical_value_json = fvs.proposed_value_json
+
+        # Atomically propagate verified translatable field changes to Opportunity
+        # and mark dependent translations stale in the same transaction.
+        if fvs.opportunity_id is not None and fvs.field_name in _TRANSLATABLE_OPP_FIELDS:
+            opp = await session.scalar(
+                select(Opportunity).where(Opportunity.id == fvs.opportunity_id)
+            )
+            if opp is not None:
+                if corrected_value is not None:
+                    setattr(opp, fvs.field_name, str(corrected_value))
+                elif fvs.proposed_value_json is not None:
+                    try:
+                        parsed = json.loads(fvs.proposed_value_json)
+                    except (TypeError, ValueError):
+                        parsed = fvs.proposed_value_json
+                    if parsed is not None:
+                        setattr(opp, fvs.field_name, str(parsed))
+                await mark_stale_translations(session, opp)
 
     _write_audit(
         session,

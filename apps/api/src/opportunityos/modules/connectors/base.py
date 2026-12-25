@@ -81,7 +81,8 @@ class NormalizedCandidate(BaseModel):
     official_url: str | None = None
     application_url: str | None = None
     category_slugs: list[str] = Field(default_factory=list)
-    language_code: str = "en"
+    # None when source does not declare a supported language (never invent "en").
+    language_code: str | None = None
 
     format: Literal["online", "in_person", "hybrid"] | None = None
     country_code: str | None = None
