@@ -202,3 +202,89 @@ async def test_phase7c_migration_0009_unaccent_and_trgm_indexes(pg_session: Asyn
     )
     assert "ix_opp_translations_title_trgm" in tr_indexes
     assert "ix_opp_translations_summary_trgm" in tr_indexes
+
+
+async def test_phase7c_migration_0010_unaccent_and_multilingual_search(pg_session: AsyncSession):
+    from opportunityos.db.models import OpportunityTranslation
+
+    # Confirm new GIN indexes exist
+    opp_indexes = set(
+        (
+            await pg_session.scalars(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE tablename = 'opportunities' AND indexdef ILIKE '%USING gin%'"
+                )
+            )
+        ).all()
+    )
+    assert "ix_opportunities_summary_trgm" in opp_indexes
+
+    tr_indexes = set(
+        (
+            await pg_session.scalars(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE tablename = 'opportunity_translations' AND indexdef ILIKE '%USING gin%'"
+                )
+            )
+        ).all()
+    )
+    assert "ix_opp_translations_search_vector" in tr_indexes
+
+    cat = await pg_session.scalar(select(Category).where(Category.slug == "scholarship"))
+    assert cat is not None
+
+    opp = Opportunity(
+        category_id=cat.id,
+        canonical_slug="pg-ml-unaccent-opp",
+        title="Förderung für Innovation",
+        summary="Open international award.",
+        language_code="de",
+        verification_status="verified",
+        is_published=True,
+    )
+    pg_session.add(opp)
+    await pg_session.flush()
+    opp_id = opp.id
+
+    tr_es = OpportunityTranslation(
+        opportunity_id=opp_id,
+        language_code="es",
+        title="Beca de innovación energética",
+        summary="Convocatoria global.",
+        translation_source="human",
+        is_stale=False,
+    )
+    tr_fr = OpportunityTranslation(
+        opportunity_id=opp_id,
+        language_code="fr",
+        title="Bourse d'énergie renouvelable",
+        translation_source="ai_reviewed",
+        is_stale=False,
+    )
+    pg_session.add_all([tr_es, tr_fr])
+    await pg_session.commit()
+
+    app = create_app()
+
+    async def override_db():
+        yield pg_session
+
+    app.dependency_overrides[get_db_session] = override_db
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Unaccented query matches accented German title
+        r_de = await client.get("/api/v1/search", params={"q": "forderung"})
+        assert r_de.status_code == 200
+        assert "pg-ml-unaccent-opp" in [i["canonical_slug"] for i in r_de.json()["items"]]
+
+        # Unaccented Spanish translation query matches with zero duplicate rows
+        r_es = await client.get("/api/v1/search", params={"q": "energetica", "lang": "es"})
+        assert r_es.status_code == 200
+        slugs = [i["canonical_slug"] for i in r_es.json()["items"]]
+        assert slugs.count("pg-ml-unaccent-opp") == 1
+
+    stored = await pg_session.get(Opportunity, opp_id)
+    assert stored is not None
+    await pg_session.delete(stored)
+    await pg_session.commit()

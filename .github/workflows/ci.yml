@@ -46,6 +46,9 @@ jobs:
           uv run alembic upgrade 0009_phase7c_language_and_translations
           uv run alembic downgrade 0008_phase7b_schema_enhancements
           uv run alembic upgrade 0009_phase7c_language_and_translations
+          uv run alembic upgrade 0010_phase7c_multilingual_search
+          uv run alembic downgrade 0009_phase7c_language_and_translations
+          uv run alembic upgrade 0010_phase7c_multilingual_search
           uv run alembic downgrade base
           uv run alembic upgrade head
       - name: Seed canonical categories

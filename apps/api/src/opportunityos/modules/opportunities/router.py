@@ -10,10 +10,12 @@ from opportunityos.db.models import (
     Category,
     Opportunity,
     OpportunityEligibilityCountry,
+    OpportunityTranslation,
     Organization,
 )
 from opportunityos.db.session import get_db_session
 from opportunityos.modules.ingestion.standards import is_valid_country_code
+from opportunityos.modules.intelligence.language import is_cjk_text, normalize_bcp47_tag
 from opportunityos.modules.opportunities.schemas import (
     CategoryOut,
     FieldEvidenceOut,
@@ -164,6 +166,8 @@ async def _query_opportunities(
     deadline_before: datetime | None = None,
     is_free: bool | None = None,
     has_funding: bool | None = None,
+    lang: str | None = None,
+    include_unreviewed_translations: bool = False,
     sort: SortParam = "relevance",
     limit: int = 20,
     offset: int = 0,
@@ -249,22 +253,70 @@ async def _query_opportunities(
         # Strict: ONLY explicitly paid (fee_amount > 0), NEVER NULL (unknown).
         filters.append(Opportunity.fee_amount > 0)
 
+    norm_lang: str | None = None
+    if lang:
+        try:
+            norm_lang = normalize_bcp47_tag(lang)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+
     cleaned_q = q.strip() if q else ""
     if cleaned_q:
+        allowed_tr_sources = (
+            ("official", "human", "ai_reviewed", "ai_unreviewed")
+            if include_unreviewed_translations
+            else ("official", "human", "ai_reviewed")
+        )
+        tr_predicates = [
+            OpportunityTranslation.opportunity_id == Opportunity.id,
+            OpportunityTranslation.is_stale.is_(False),
+            OpportunityTranslation.translation_source.in_(allowed_tr_sources),
+        ]
+        if norm_lang:
+            tr_predicates.append(OpportunityTranslation.language_code == norm_lang)
+
         if _is_postgres(session):
-            ts_query = func.websearch_to_tsquery("simple", cleaned_q)
-            filters.append(Opportunity.search_vector.op("@@")(ts_query))
-            rank_expr = func.ts_rank_cd(Opportunity.search_vector, ts_query)
-        else:
-            # SQLite unit-test fallback only; production uses PostgreSQL TSVECTOR + GIN index.
-            pattern = f"%{cleaned_q}%"
-            filters.append(
-                or_(
+            if is_cjk_text(cleaned_q):
+                pattern = f"%{cleaned_q}%"
+                canon_match = or_(
                     Opportunity.title.ilike(pattern),
                     Opportunity.summary.ilike(pattern),
                     Opportunity.description.ilike(pattern),
                 )
+                tr_predicates.append(
+                    or_(
+                        OpportunityTranslation.title.ilike(pattern),
+                        OpportunityTranslation.summary.ilike(pattern),
+                        OpportunityTranslation.description.ilike(pattern),
+                    )
+                )
+            else:
+                ts_query = func.websearch_to_tsquery("simple", func.unaccent(cleaned_q))
+                canon_match = Opportunity.search_vector.op("@@")(ts_query)
+                tr_predicates.append(OpportunityTranslation.search_vector.op("@@")(ts_query))
+                rank_expr = func.ts_rank_cd(Opportunity.search_vector, ts_query)
+        else:
+            # SQLite unit-test fallback only; production uses PostgreSQL TSVECTOR + unaccent + GIN.
+            pattern = f"%{cleaned_q}%"
+            canon_match = or_(
+                Opportunity.title.ilike(pattern),
+                Opportunity.summary.ilike(pattern),
+                Opportunity.description.ilike(pattern),
             )
+            tr_predicates.append(
+                or_(
+                    OpportunityTranslation.title.ilike(pattern),
+                    OpportunityTranslation.summary.ilike(pattern),
+                    OpportunityTranslation.description.ilike(pattern),
+                )
+            )
+
+        # Use EXISTS subquery so multiple translations NEVER duplicate rows or inflate `total`.
+        tr_exists = select(OpportunityTranslation.id).where(*tr_predicates).exists()
+        filters.append(or_(canon_match, tr_exists))
 
     if filters:
         stmt = stmt.where(*filters)
@@ -330,6 +382,16 @@ async def list_opportunities(
     deadline_before: datetime | None = Query(default=None),
     is_free: bool | None = Query(default=None),
     has_funding: bool | None = Query(default=None),
+    lang: str | None = Query(
+        default=None,
+        min_length=2,
+        max_length=35,
+        description="Optional BCP 47 tag to scope translation matching.",
+    ),
+    include_unreviewed_translations: bool = Query(
+        default=False,
+        description="Include ai_unreviewed translations in search matching (default false).",
+    ),
     sort: SortParam = Query(default="relevance"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -346,6 +408,8 @@ async def list_opportunities(
         deadline_before=deadline_before,
         is_free=is_free,
         has_funding=has_funding,
+        lang=lang,
+        include_unreviewed_translations=include_unreviewed_translations,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -376,6 +440,16 @@ async def search_opportunities(
     deadline_before: datetime | None = Query(default=None),
     is_free: bool | None = Query(default=None),
     has_funding: bool | None = Query(default=None),
+    lang: str | None = Query(
+        default=None,
+        min_length=2,
+        max_length=35,
+        description="Optional BCP 47 tag to scope translation matching.",
+    ),
+    include_unreviewed_translations: bool = Query(
+        default=False,
+        description="Include ai_unreviewed translations in search matching (default false).",
+    ),
     sort: SortParam = Query(default="relevance"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -393,6 +467,8 @@ async def search_opportunities(
         deadline_before=deadline_before,
         is_free=is_free,
         has_funding=has_funding,
+        lang=lang,
+        include_unreviewed_translations=include_unreviewed_translations,
         sort=sort,
         limit=limit,
         offset=offset,

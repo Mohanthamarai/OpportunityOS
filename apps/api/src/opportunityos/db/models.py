@@ -473,6 +473,9 @@ class OpportunityTranslation(Base, UUIDPrimaryKeyMixin):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
+    search_vector: Mapped[str | None] = mapped_column(
+        TSVECTOR().with_variant(Text, "sqlite"), nullable=True
+    )
 
     opportunity: Mapped[Opportunity] = relationship(back_populates="translations")
 

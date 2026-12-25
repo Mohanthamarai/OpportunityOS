@@ -276,6 +276,38 @@
             }
           },
           {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional BCP 47 tag to scope translation matching.",
+              "title": "Lang"
+            },
+            "description": "Optional BCP 47 tag to scope translation matching."
+          },
+          {
+            "name": "include_unreviewed_translations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Include ai_unreviewed translations in search matching (default false).",
+              "default": false,
+              "title": "Include Unreviewed Translations"
+            },
+            "description": "Include ai_unreviewed translations in search matching (default false)."
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
@@ -590,6 +622,38 @@
               ],
               "title": "Has Funding"
             }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 35
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional BCP 47 tag to scope translation matching.",
+              "title": "Lang"
+            },
+            "description": "Optional BCP 47 tag to scope translation matching."
+          },
+          {
+            "name": "include_unreviewed_translations",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Include ai_unreviewed translations in search matching (default false).",
+              "default": false,
+              "title": "Include Unreviewed Translations"
+            },
+            "description": "Include ai_unreviewed translations in search matching (default false)."
           },
           {
             "name": "sort",
