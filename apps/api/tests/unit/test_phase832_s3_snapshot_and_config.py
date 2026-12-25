@@ -229,6 +229,28 @@ def test_local_store_existing_object_verification_and_race(tmp_path: Path, monke
     with pytest.raises(SnapshotIntegrityError, match="SHA-256 mismatch"):
         store.put_immutable(raw, extension="json")
 
+    # Verify no leftover temporary files remain after races/errors
+    leftover_tmps = list(tmp_path.rglob("*.tmp"))
+    assert leftover_tmps == []
+
+
+def test_local_store_concurrent_writers_never_observe_empty_file(tmp_path: Path):
+    """Regression test for Phase 8.3.2.2.2 CI failure (run 51808855979):
+    concurrent writers must never expose a 0-byte or partial file during creation."""
+    store = LocalFileSnapshotStore(tmp_path, max_bytes=4096)
+    for i in range(10):
+        raw = (f'{{"batch": {i}, "payload": "' + "x" * 2048 + '"}').encode()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(
+                pool.map(
+                    lambda _, payload=raw: store.put_immutable(payload, extension="json"),
+                    range(8),
+                )
+            )
+        assert sum(1 for r in results if not r.already_existed) == 1
+        assert store.get_bytes(results[0].storage_uri) == raw
+    assert list(tmp_path.rglob("*.tmp")) == []
+
 
 def test_s3_store_conditional_writes_bounded_reads_and_cleanup():
     client = _FakeS3Client()

@@ -1,6 +1,8 @@
 import gzip
+import os
 import re
 import time
+import uuid
 import zlib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -213,12 +215,22 @@ class LocalFileSnapshotStore(SnapshotStorage):
                     f"Compressed snapshot size {len(compressed)} exceeds limit "
                     f"{self.max_compressed_bytes} bytes."
                 )
-            # Atomic exclusive create guarantees immutability (never silently overwrite)
+            # Write to a unique temp file in the same directory, fsync, then atomically
+            # hard-link into place. Unlike open("xb") + write(), readers and concurrent
+            # writers can never observe an empty or partially written file at full_path,
+            # and unlike os.replace(), os.link() never silently overwrites an existing file.
+            tmp_path = full_path.parent / f".{content_hash}.{uuid.uuid4().hex}.tmp"
             try:
-                with full_path.open("xb") as fh:
+                with tmp_path.open("xb") as fh:
                     fh.write(compressed)
-            except FileExistsError:
-                already_existed = True
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.link(tmp_path, full_path)
+                except FileExistsError:
+                    already_existed = True
+            finally:
+                tmp_path.unlink(missing_ok=True)
 
         if already_existed:
             # Verify compressed structure and decompressed SHA-256 before accepting reuse
