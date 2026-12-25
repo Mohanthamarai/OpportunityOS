@@ -39,4 +39,9 @@ snapshots/
 *.snap.gz
 *.pem
 *.key
+*.crt
+*.p12
+*.pfx
+*.dump
+*.sql
 secrets/

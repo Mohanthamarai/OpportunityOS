@@ -17,11 +17,15 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
-        _engine = create_async_engine(
-            settings.database_url,
-            echo=settings.database_echo,
-            pool_pre_ping=True,
-        )
+        kwargs: dict = {
+            "echo": settings.database_echo,
+            "pool_pre_ping": True,
+        }
+        if settings.database_url.startswith("postgresql"):
+            kwargs["pool_size"] = 10
+            kwargs["max_overflow"] = 20
+            kwargs["pool_recycle"] = 1800
+        _engine = create_async_engine(settings.database_url, **kwargs)
     return _engine
 
 

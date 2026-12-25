@@ -176,3 +176,32 @@ async def test_organizer_submission_untrusted_intake_ssrf_rbac_and_identity_sepa
     assert "organizer.submission_created" in actions
     assert "organizer.identity_updated" in actions
     assert "organizer.submission_converted" in actions
+
+
+async def test_phase8_security_headers_and_duplicate_submission_guard(
+    db_session: AsyncSession,
+):
+    from opportunityos.modules.organizers import router as org_router
+
+    org_router._local_submission_limiter._state.clear()
+    org_app = _make_app(db_session, ORG_USER)
+    async with AsyncClient(transport=ASGITransport(app=org_app), base_url="http://test") as client:
+        # Security headers present on responses
+        health = await client.get("/health")
+        assert health.status_code == 200
+        assert health.headers["x-content-type-options"] == "nosniff"
+        assert health.headers["x-frame-options"] == "DENY"
+        assert health.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        assert "permissions-policy" in health.headers
+
+        payload = {
+            "organization_name": "Dup Test Org",
+            "title": "Unique Hackathon 2027",
+            "official_url": "https://duptest.example.org/hack",
+        }
+        first = await client.post("/api/v1/organizer/submissions", json=payload)
+        assert first.status_code == 201
+
+        # Exact duplicate open submission rejected with 409 Conflict
+        dup = await client.post("/api/v1/organizer/submissions", json=payload)
+        assert dup.status_code == 409

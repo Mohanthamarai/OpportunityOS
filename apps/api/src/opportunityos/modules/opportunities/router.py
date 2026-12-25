@@ -209,7 +209,7 @@ async def _query_opportunities(
         elig_cc = eligible_in_country.strip().upper()
         if not is_valid_country_code(elig_cc):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid ISO 3166-1 alpha-2 country code: {eligible_in_country!r}",
             )
         included_subq = select(OpportunityEligibilityCountry.opportunity_id).where(

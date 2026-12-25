@@ -14,11 +14,13 @@ import json
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from opportunityos.core.config import get_settings
+from opportunityos.core.rate_limit import AsyncTokenBucketLimiter
 from opportunityos.core.security import (
     AuthenticatedPrincipal,
     get_current_user,
@@ -43,6 +45,78 @@ from opportunityos.modules.intelligence.language import normalize_bcp47_tag
 
 organizers_router = APIRouter(prefix="/organizer", tags=["organizer-submissions"])
 admin_organizers_router = APIRouter(prefix="/admin/organizers", tags=["admin-organizers"])
+
+# Local fallback limiter used ONLY in dev/test when allow_in_memory_rate_limiter=True.
+_local_submission_limiter = AsyncTokenBucketLimiter()
+_OPEN_SUBMISSION_STATUSES = ("draft", "submitted", "under_review", "converted_to_candidate")
+
+
+async def _enforce_submission_rate_limit(
+    *,
+    user_id: str,
+    client_ip: str,
+) -> None:
+    """Enforce per-user (5/hr burst) and per-IP (20/hr burst) submission limits.
+
+    In staging/production, Redis-backed limiting MUST be used (fail-closed if unavailable).
+    """
+    settings = get_settings()
+    if settings.app_env in {"production", "staging"} and not settings.allow_in_memory_rate_limiter:
+        from opportunityos.core.rate_limit import RedisTokenBucketLimiter
+
+        try:
+            import redis.asyncio as aioredis
+
+            client = aioredis.from_url(settings.redis_url, decode_responses=True)
+            try:
+                limiter = RedisTokenBucketLimiter(client)
+                user_dec = await limiter.try_acquire(
+                    f"org_sub:user:{user_id}", rate_per_minute=1, burst=5
+                )
+                if not user_dec.allowed:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Submission rate limit exceeded for account.",
+                        headers={"Retry-After": str(max(1, int(user_dec.retry_after_seconds)))},
+                    )
+                ip_dec = await limiter.try_acquire(
+                    f"org_sub:ip:{client_ip}", rate_per_minute=1, burst=20
+                )
+                if not ip_dec.allowed:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Submission rate limit exceeded for IP address.",
+                        headers={"Retry-After": str(max(1, int(ip_dec.retry_after_seconds)))},
+                    )
+            finally:
+                await client.aclose()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate-limiting service unavailable; submission blocked.",
+            ) from exc
+        return
+
+    user_dec = await _local_submission_limiter.try_acquire(
+        f"org_sub:user:{user_id}", rate_per_minute=1, burst=5
+    )
+    if not user_dec.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Submission rate limit exceeded for account.",
+            headers={"Retry-After": str(max(1, int(user_dec.retry_after_seconds)))},
+        )
+    ip_dec = await _local_submission_limiter.try_acquire(
+        f"org_sub:ip:{client_ip}", rate_per_minute=1, burst=20
+    )
+    if not ip_dec.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Submission rate limit exceeded for IP address.",
+            headers={"Retry-After": str(max(1, int(ip_dec.retry_after_seconds)))},
+        )
 
 
 class OrganizerSubmissionCreateIn(BaseModel):
@@ -164,10 +238,14 @@ async def _ensure_organizer_source(session: AsyncSession, is_verified_org: bool)
     status_code=status.HTTP_201_CREATED,
 )
 async def create_submission(
+    request: Request,
     body: OrganizerSubmissionCreateIn,
     principal: AuthenticatedPrincipal = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> OrganizerSubmissionOut:
+    client_ip = request.client.host if request.client else "unknown"
+    await _enforce_submission_rate_limit(user_id=principal.user_id, client_ip=client_ip)
+
     canon_official = _validate_submitted_url(body.official_url)
     canon_app = _validate_submitted_url(body.application_url) if body.application_url else None
 
@@ -222,6 +300,20 @@ async def create_submission(
             "original_deadline_text": body.original_deadline_text,
         }
     )
+
+    existing_dup = await session.scalar(
+        select(OrganizerSubmission).where(
+            OrganizerSubmission.organizer_account_id == account.id,
+            OrganizerSubmission.canonical_url == canon_official,
+            OrganizerSubmission.payload_hash == payload_hash,
+            OrganizerSubmission.status.in_(_OPEN_SUBMISSION_STATUSES),
+        )
+    )
+    if existing_dup is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An identical submission is already active for this opportunity URL.",
+        )
 
     submission = OrganizerSubmission(
         organizer_account_id=account.id,
