@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     # Reverse-proxy IP addresses allowed to supply X-Forwarded-For (empty = use direct peer only).
     trusted_proxy_ips: list[str] = Field(default_factory=list)
 
+    # Snapshot storage backend (use "s3" with Cloudflare R2 / S3 in production).
+    snapshot_storage_backend: Literal["local", "s3"] = "local"
+    snapshot_local_dir: str = ".data/snapshots"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str | None = None
+    s3_region: str = "auto"
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+
     supabase_url: str | None = None
     supabase_jwt_secret: str | None = None
     supabase_jwt_audience: str = "authenticated"
@@ -69,6 +78,12 @@ class Settings(BaseSettings):
                 "allow_in_memory_rate_limiter=True is forbidden in production and staging; "
                 "configure Redis for distributed rate limiting."
             )
+        if self.app_env == "production" and "*" in self.cors_origins:
+            raise ValueError("Wildcard CORS origin '*' is forbidden in production.")
+        if self.snapshot_storage_backend == "s3" and not (
+            self.s3_bucket and self.s3_bucket.strip()
+        ):
+            raise ValueError("s3_bucket must be configured when snapshot_storage_backend='s3'.")
         return self
 
     @property

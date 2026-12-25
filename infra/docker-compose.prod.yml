@@ -1,0 +1,51 @@
+# OpportunityOS — Production Docker Compose Overlay
+# Usage: docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
+# NOTE: Provide all required secrets via environment / secret manager. Never commit .env!
+
+services:
+  postgres:
+    ports: []
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
+
+  redis:
+    ports: []
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}", "--appendonly", "yes"]
+
+  api:
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      ALLOW_IN_MEMORY_RATE_LIMITER: "false"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL must be set in production}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set in production}
+      SNAPSHOT_STORAGE_BACKEND: ${SNAPSHOT_STORAGE_BACKEND:-s3}
+
+  worker:
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      ALLOW_IN_MEMORY_RATE_LIMITER: "false"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL must be set in production}
+      SNAPSHOT_STORAGE_BACKEND: ${SNAPSHOT_STORAGE_BACKEND:-s3}
+
+  beat:
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      ALLOW_IN_MEMORY_RATE_LIMITER: "false"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in production}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL must be set in production}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:?CELERY_BROKER_URL must be set in production}
+
+  web:
+    restart: unless-stopped
