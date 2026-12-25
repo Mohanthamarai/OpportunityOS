@@ -31,8 +31,10 @@ class LanguageDetectionResult:
 
 
 def normalize_bcp47_tag(tag: str | None) -> str | None:
-    """Normalize a BCP 47 language tag (e.g. 'zh_hans_cn' -> 'zh-Hans-CN').
+    """Normalize a supported BCP 47 subset tag (``lang[-script][-region][-variant...]``).
 
+    Rejects duplicate variant subtags (RFC 5646 §2.2.5) and tags over 35 chars.
+    Does not implement extension (``-u-``), private-use (``-x-``), or grandfathered tags.
     Returns None for empty input; raises ValueError for invalid tags.
     """
     if tag is None:
@@ -45,6 +47,7 @@ def normalize_bcp47_tag(tag: str | None) -> str | None:
 
     parts = cleaned.split("-")
     normalized: list[str] = []
+    variants_seen: set[str] = set()
     for idx, part in enumerate(parts):
         if idx == 0:
             normalized.append(part.lower())
@@ -53,7 +56,12 @@ def normalize_bcp47_tag(tag: str | None) -> str | None:
         elif len(part) == 2 and part.isalpha():
             normalized.append(part.upper())  # region subtag (e.g., CN, BR, US)
         else:
-            normalized.append(part.lower())
+            low = part.lower()
+            if len(low) >= 4:
+                if low in variants_seen:
+                    raise ValueError(f"Duplicate BCP 47 variant subtag {part!r} in {tag!r}")
+                variants_seen.add(low)
+            normalized.append(low)
     return "-".join(normalized)
 
 
@@ -87,15 +95,18 @@ def detect_language(text: str) -> LanguageDetectionResult:
     if any("\u0980" <= ch <= "\u09ff" for ch in text):
         return LanguageDetectionResult(language_code="bn", uncertain=False)
     if any("\u0900" <= ch <= "\u097f" for ch in text):
-        return LanguageDetectionResult(language_code="hi", uncertain=False)
+        # Devanagari is shared (Hindi, Marathi, Nepali, etc.) — always mark uncertain.
+        return LanguageDetectionResult(language_code="hi", uncertain=True)
     if any("\u0600" <= ch <= "\u06ff" for ch in text):
-        return LanguageDetectionResult(language_code="ar", uncertain=False)
+        # Arabic script is shared (Arabic, Urdu, Persian, etc.) — always mark uncertain.
+        return LanguageDetectionResult(language_code="ar", uncertain=True)
     if any("\uac00" <= ch <= "\ud7af" for ch in text):
         return LanguageDetectionResult(language_code="ko", uncertain=False)
     if any("\u3040" <= ch <= "\u30ff" for ch in text):
         return LanguageDetectionResult(language_code="ja", uncertain=False)
     if any("\u4e00" <= ch <= "\u9fff" for ch in text):
-        return LanguageDetectionResult(language_code="zh", uncertain=False)
+        # Han-only characters are shared (Chinese, Japanese Kanji) — always mark uncertain.
+        return LanguageDetectionResult(language_code="zh", uncertain=True)
 
     words = {w.lower() for w in _WORD_RE.findall(text)}
     if not words:

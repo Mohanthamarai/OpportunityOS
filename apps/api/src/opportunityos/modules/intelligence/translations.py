@@ -44,13 +44,24 @@ async def upsert_translation(
     provider: str | None = None,
     model: str | None = None,
     prompt_version: str | None = None,
+    reviewed_by_user_id: str | None = None,
+    reviewed_at: datetime | None = None,
 ) -> OpportunityTranslation:
     """Create or update a translation with full provenance & source-content hash.
 
-    Never modifies ``opportunity.verification_status`` or ``opportunity.is_published``.
+    Safeguards:
+    - Never modifies ``opportunity.verification_status`` or ``opportunity.is_published``.
+    - Rejects ``ai_unreviewed`` records carrying human-review metadata.
+    - Clears stale ``reviewed_by_user_id`` / ``reviewed_at`` whenever translatable text
+      or ``source_content_hash`` changes, or when ``translation_source`` is not
+      ``human`` / ``ai_reviewed``.
     """
     if translation_source not in _ALLOWED_TRANSLATION_SOURCES:
         raise ValueError(f"Unsupported translation_source: {translation_source!r}")
+    if translation_source == "ai_unreviewed" and (
+        reviewed_by_user_id is not None or reviewed_at is not None
+    ):
+        raise ValueError("ai_unreviewed translations cannot carry human-review metadata.")
     norm_target = normalize_bcp47_tag(target_language)
     if not norm_target:
         raise ValueError("target_language is required.")
@@ -65,6 +76,7 @@ async def upsert_translation(
             OpportunityTranslation.language_code == norm_target,
         )
     )
+    is_human_reviewed = translation_source in {"human", "ai_reviewed"}
     if existing is None:
         existing = OpportunityTranslation(
             opportunity_id=opportunity.id,
@@ -81,11 +93,21 @@ async def upsert_translation(
             provider=provider,
             model=model,
             prompt_version=prompt_version,
+            reviewed_by_user_id=reviewed_by_user_id if is_human_reviewed else None,
+            reviewed_at=reviewed_at if is_human_reviewed else None,
             created_at=now,
             updated_at=now,
         )
         session.add(existing)
     else:
+        content_changed = (
+            existing.title != title
+            or existing.summary != summary
+            or existing.description != description
+            or existing.eligibility_summary != eligibility_summary
+            or existing.reward_summary != reward_summary
+            or existing.source_content_hash != src_hash
+        )
         existing.source_language_tag = src_lang
         existing.source_content_hash = src_hash
         existing.title = title
@@ -94,10 +116,13 @@ async def upsert_translation(
         existing.eligibility_summary = eligibility_summary
         existing.reward_summary = reward_summary
         existing.translation_source = translation_source
-        existing.is_stale = False
+        existing.is_stale = False if content_changed else existing.is_stale
         existing.provider = provider
         existing.model = model
         existing.prompt_version = prompt_version
+        if not is_human_reviewed or content_changed:
+            existing.reviewed_by_user_id = reviewed_by_user_id if is_human_reviewed else None
+            existing.reviewed_at = reviewed_at if is_human_reviewed else None
         existing.updated_at = now
 
     await session.flush()

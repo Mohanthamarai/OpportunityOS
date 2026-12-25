@@ -23,6 +23,7 @@ from opportunityos.modules.ingestion.normalize import (
     normalize_whitespace,
     sha256_bytes,
 )
+from opportunityos.modules.intelligence.language import normalize_bcp47_tag
 
 EU_SEDIA_SEARCH_URL = "https://api.tech.ec.europa.eu/search-api/prod/rest/search"
 EU_STATUS_LABELS = {
@@ -208,7 +209,7 @@ class EuFundingTendersConnector(BaseConnector):
             official_url=canon_url,
             application_url=canon_url,
             category_slugs=list(self.config.default_category_slugs or ("grant",)),
-            language_code=str(_first_val(meta.get("language")) or "en").lower()[:12],
+            language_code=self._normalize_language(_first_val(meta.get("language"))),
             region="Europe",
             deadline_at=deadline_at,
             original_deadline_text=str(raw_deadline) if raw_deadline is not None else None,
@@ -223,6 +224,15 @@ class EuFundingTendersConnector(BaseConnector):
                 "raw_status_code": raw_status,
             },
         )
+
+    @staticmethod
+    def _normalize_language(raw: object) -> str:
+        if not raw:
+            return "en"
+        try:
+            return normalize_bcp47_tag(str(raw)) or "en"
+        except ValueError:
+            return "en"
 
     async def health_check(self) -> ConnectorHealth:
         try:
