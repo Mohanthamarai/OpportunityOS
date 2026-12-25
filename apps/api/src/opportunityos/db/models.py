@@ -253,6 +253,7 @@ class RawSnapshot(Base, UUIDPrimaryKeyMixin):
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     etag: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_modified_header: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_language_tag: Mapped[str | None] = mapped_column(String(35), nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -286,7 +287,7 @@ class Opportunity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    language_code: Mapped[str] = mapped_column(String(12), default="en", nullable=False)
+    language_code: Mapped[str] = mapped_column(String(35), default="en", nullable=False)
 
     format: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Host/event location ONLY. Applicant eligibility is stored in opportunity_eligibility_countries.
@@ -447,11 +448,28 @@ class OpportunityTranslation(Base, UUIDPrimaryKeyMixin):
         ForeignKey("opportunities.id", ondelete="CASCADE"),
         nullable=False,
     )
-    language_code: Mapped[str] = mapped_column(String(12), nullable=False)
+    language_code: Mapped[str] = mapped_column(String(35), nullable=False)
+    source_language_tag: Mapped[str | None] = mapped_column(String(35), nullable=True)
+    source_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    eligibility_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reward_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     translation_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_stale: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=True
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
@@ -567,7 +585,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    preferred_language: Mapped[str] = mapped_column(String(12), default="en", nullable=False)
+    preferred_language: Mapped[str] = mapped_column(String(35), default="en", nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="user", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
@@ -819,7 +837,7 @@ class OpportunityCandidate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     official_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     application_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     category_slugs_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
-    language_code: Mapped[str] = mapped_column(String(12), default="en", nullable=False)
+    language_code: Mapped[str] = mapped_column(String(35), default="en", nullable=False)
     format: Mapped[str | None] = mapped_column(String(32), nullable=True)
     country_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
     region: Mapped[str | None] = mapped_column(String(120), nullable=True)

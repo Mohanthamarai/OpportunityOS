@@ -1,13 +1,25 @@
+"""BCP 47 language-tag validation/normalization and deterministic script detection."""
+
 import re
 from dataclasses import dataclass
 
-SUPPORTED_LANGUAGES = frozenset({"en", "es", "fr", "de", "pt", "hi", "zh", "ja", "ar"})
+SUPPORTED_LANGUAGES = frozenset(
+    {"en", "es", "fr", "de", "pt", "hi", "ta", "te", "kn", "ml", "bn", "zh", "ja", "ko", "ar"}
+)
+
+# Pragmatic BCP 47 regex: language[-script][-region][-variants...] up to 35 chars.
+_BCP47_RE = re.compile(
+    r"^[a-zA-Z]{2,3}(?:-[a-zA-Z]{4})?(?:-(?:[a-zA-Z]{2}|\d{3}))?(?:-[a-zA-Z0-9]{5,8}|-\d[a-zA-Z0-9]{3})*$"
+)
 
 _STOPWORDS: dict[str, frozenset[str]] = {
     "en": frozenset({"the", "and", "for", "with", "application", "deadline", "program", "open"}),
     "es": frozenset({"el", "la", "los", "las", "para", "con", "beca", "convocatoria", "fecha"}),
     "fr": frozenset({"le", "la", "les", "pour", "avec", "bourse", "programme", "candidature"}),
     "de": frozenset({"der", "die", "das", "und", "für", "bewerbung", "stipendium", "frist"}),
+    "pt": frozenset(
+        {"o", "a", "os", "as", "para", "com", "bolsa", "prazo", "programa", "inscrição"}
+    ),
 }
 _WORD_RE = re.compile(r"[a-zA-ZÀ-ÿ]+")
 
@@ -18,16 +30,68 @@ class LanguageDetectionResult:
     uncertain: bool
 
 
+def normalize_bcp47_tag(tag: str | None) -> str | None:
+    """Normalize a BCP 47 language tag (e.g. 'zh_hans_cn' -> 'zh-Hans-CN').
+
+    Returns None for empty input; raises ValueError for invalid tags.
+    """
+    if tag is None:
+        return None
+    cleaned = tag.strip().replace("_", "-")
+    if not cleaned:
+        return None
+    if len(cleaned) > 35 or not _BCP47_RE.match(cleaned):
+        raise ValueError(f"Invalid BCP 47 language tag: {tag!r}")
+
+    parts = cleaned.split("-")
+    normalized: list[str] = []
+    for idx, part in enumerate(parts):
+        if idx == 0:
+            normalized.append(part.lower())
+        elif len(part) == 4 and part.isalpha():
+            normalized.append(part.title())  # script subtag (e.g., Hans, Latn)
+        elif len(part) == 2 and part.isalpha():
+            normalized.append(part.upper())  # region subtag (e.g., CN, BR, US)
+        else:
+            normalized.append(part.lower())
+    return "-".join(normalized)
+
+
+def is_cjk_text(text: str) -> bool:
+    """Return True if text contains Japanese, Korean, or Chinese script characters."""
+    return any(
+        ("\u3040" <= ch <= "\u30ff") or ("\u4e00" <= ch <= "\u9fff") or ("\uac00" <= ch <= "\ud7af")
+        for ch in text
+    )
+
+
 def detect_language(text: str) -> LanguageDetectionResult:
-    """Lightweight deterministic script + stopword detector (zero external ML deps)."""
+    """Lightweight deterministic script + stopword detector (zero external ML deps).
+
+    Note: Script checks cannot always disambiguate languages sharing a script
+    (e.g., Hindi vs Marathi on Devanagari, Arabic vs Urdu/Persian), so those
+    detections should be treated as hints rather than verified provenance.
+    """
     if not text or not text.strip():
         return LanguageDetectionResult(language_code=None, uncertain=True)
 
-    # Script checks for non-Latin languages
+    # Non-Latin script checks
+    if any("\u0b80" <= ch <= "\u0bff" for ch in text):
+        return LanguageDetectionResult(language_code="ta", uncertain=False)
+    if any("\u0c00" <= ch <= "\u0c7f" for ch in text):
+        return LanguageDetectionResult(language_code="te", uncertain=False)
+    if any("\u0c80" <= ch <= "\u0cff" for ch in text):
+        return LanguageDetectionResult(language_code="kn", uncertain=False)
+    if any("\u0d00" <= ch <= "\u0d7f" for ch in text):
+        return LanguageDetectionResult(language_code="ml", uncertain=False)
+    if any("\u0980" <= ch <= "\u09ff" for ch in text):
+        return LanguageDetectionResult(language_code="bn", uncertain=False)
     if any("\u0900" <= ch <= "\u097f" for ch in text):
         return LanguageDetectionResult(language_code="hi", uncertain=False)
     if any("\u0600" <= ch <= "\u06ff" for ch in text):
         return LanguageDetectionResult(language_code="ar", uncertain=False)
+    if any("\uac00" <= ch <= "\ud7af" for ch in text):
+        return LanguageDetectionResult(language_code="ko", uncertain=False)
     if any("\u3040" <= ch <= "\u30ff" for ch in text):
         return LanguageDetectionResult(language_code="ja", uncertain=False)
     if any("\u4e00" <= ch <= "\u9fff" for ch in text):

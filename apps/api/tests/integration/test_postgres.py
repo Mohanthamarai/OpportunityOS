@@ -181,3 +181,24 @@ async def test_phase7b_migration_0008_constraints(pg_session: AsyncSession):
     assert stored_good is not None
     await pg_session.delete(stored_good)
     await pg_session.commit()
+
+
+async def test_phase7c_migration_0009_unaccent_and_trgm_indexes(pg_session: AsyncSession):
+    ext = await pg_session.scalar(
+        text("SELECT extname FROM pg_extension WHERE extname = 'unaccent'")
+    )
+    assert ext == "unaccent"
+
+    tr_indexes = set(
+        (
+            await pg_session.scalars(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE tablename = 'opportunity_translations' "
+                    "AND indexdef ILIKE '%USING gin%'"
+                )
+            )
+        ).all()
+    )
+    assert "ix_opp_translations_title_trgm" in tr_indexes
+    assert "ix_opp_translations_summary_trgm" in tr_indexes

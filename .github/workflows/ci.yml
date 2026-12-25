@@ -36,13 +36,16 @@ jobs:
       - run: uv sync --frozen --extra dev
       - run: uv run ruff format --check src tests
       - run: uv run ruff check src tests
-      - name: Test Alembic upgrade, 0008 downgrade/re-upgrade, and full reset
+      - name: Test Alembic upgrade, 0008/0009 downgrade/re-upgrade, and full reset
         run: |
           uv run alembic upgrade 0007_phase5_user_platform
           uv run python -m opportunityos.db.seed_categories
           uv run alembic upgrade 0008_phase7b_schema_enhancements
           uv run alembic downgrade 0007_phase5_user_platform
           uv run alembic upgrade 0008_phase7b_schema_enhancements
+          uv run alembic upgrade 0009_phase7c_language_and_translations
+          uv run alembic downgrade 0008_phase7b_schema_enhancements
+          uv run alembic upgrade 0009_phase7c_language_and_translations
           uv run alembic downgrade base
           uv run alembic upgrade head
       - name: Seed canonical categories
