@@ -23,6 +23,7 @@ from opportunityos.core.security import (
     AuthenticatedPrincipal,
     get_current_user,
     require_admin,
+    require_auditor,
     require_reviewer,
 )
 from opportunityos.core.ssrf import SSRFError, is_blocked_ip, validate_url_syntax
@@ -291,11 +292,27 @@ async def get_submission(
     return OrganizerSubmissionOut.model_validate(sub)
 
 
+@admin_organizers_router.get("/accounts", response_model=list[OrganizerAccountOut])
+async def admin_list_organizer_accounts(
+    identity_status: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    _principal: AuthenticatedPrincipal = Depends(require_auditor),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[OrganizerAccountOut]:
+    stmt = select(OrganizerAccount)
+    if identity_status:
+        stmt = stmt.where(OrganizerAccount.identity_status == identity_status)
+    rows = (
+        await session.scalars(stmt.order_by(OrganizerAccount.created_at.desc()).limit(limit))
+    ).all()
+    return [OrganizerAccountOut.model_validate(r) for r in rows]
+
+
 @admin_organizers_router.get("/submissions", response_model=list[OrganizerSubmissionOut])
 async def admin_list_submissions(
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
-    _principal: AuthenticatedPrincipal = Depends(require_reviewer),
+    _principal: AuthenticatedPrincipal = Depends(require_auditor),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[OrganizerSubmissionOut]:
     stmt = select(OrganizerSubmission)

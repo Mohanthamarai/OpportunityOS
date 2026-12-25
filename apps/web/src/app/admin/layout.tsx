@@ -21,6 +21,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/admin", label: "Overview", icon: LayoutDashboard },
       { href: "/admin/reviews", label: "Review Center", icon: CheckSquare },
+      { href: "/admin/organizers", label: "Organizers", icon: Users },
       { href: "/admin/sources", label: "Source Operations", icon: Database },
       { href: "/admin/runs", label: "Ingestion Runs", icon: Activity },
       { href: "/admin/ai", label: "AI Operations", icon: Bot },

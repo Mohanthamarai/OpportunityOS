@@ -12,21 +12,21 @@ import {
   ClipboardList,
   LayoutGrid,
   Menu,
+  PlusCircle,
   ShieldCheck,
   User,
   X,
 } from "lucide-react";
 
-import { LanguageSwitcher } from "@/components/LanguageSwitcher";
-
 const NAV_ITEMS = [
-  { href: "/", key: "discover", icon: Compass },
-  { href: "/categories", key: "categories", icon: LayoutGrid },
-  { href: "/saved", key: "saved", icon: Bookmark },
-  { href: "/applications", key: "applications", icon: ClipboardList },
-  { href: "/calendar", key: "calendar", icon: Calendar },
-  { href: "/notifications", key: "notifications", icon: Bell },
-  { href: "/profile", key: "profile", icon: User },
+  { href: "/", key: "discover", icon: Compass, fallback: "Discover" },
+  { href: "/categories", key: "categories", icon: LayoutGrid, fallback: "Categories" },
+  { href: "/saved", key: "saved", icon: Bookmark, fallback: "Saved" },
+  { href: "/applications", key: "applications", icon: ClipboardList, fallback: "My Applications" },
+  { href: "/calendar", key: "calendar", icon: Calendar, fallback: "Calendar" },
+  { href: "/notifications", key: "notifications", icon: Bell, fallback: "Notifications" },
+  { href: "/submit", key: "submit", icon: PlusCircle, fallback: "Submit" },
+  { href: "/profile", key: "profile", icon: User, fallback: "Profile" },
 ] as const;
 
 export function Navbar() {
@@ -55,8 +55,9 @@ export function Navbar() {
 
         {/* Desktop & Tablet Navigation */}
         <nav aria-label={t("primaryNavAria")} className="hidden items-center gap-1 lg:flex">
-          {NAV_ITEMS.map(({ href, key, icon: Icon }) => {
+          {NAV_ITEMS.map(({ href, key, icon: Icon, fallback }) => {
             const active = isActive(href);
+            const label = key === "submit" ? fallback : t(key);
             return (
               <Link
                 key={href}
@@ -69,14 +70,13 @@ export function Navbar() {
                 aria-current={active ? "page" : undefined}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{t(key)}</span>
+                <span>{label}</span>
               </Link>
             );
           })}
         </nav>
 
         <div className="flex items-center gap-2">
-          <LanguageSwitcher />
           <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 xl:inline-flex">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
             {t("verifiedOnly")}
@@ -101,8 +101,9 @@ export function Navbar() {
           className="border-t border-slate-200 bg-white px-4 pb-4 pt-2 lg:hidden"
         >
           <div className="grid gap-1 sm:grid-cols-2">
-            {NAV_ITEMS.map(({ href, key, icon: Icon }) => {
+            {NAV_ITEMS.map(({ href, key, icon: Icon, fallback }) => {
               const active = isActive(href);
+              const label = key === "submit" ? fallback : t(key);
               return (
                 <Link
                   key={href}
@@ -116,7 +117,7 @@ export function Navbar() {
                   aria-current={active ? "page" : undefined}
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{t(key)}</span>
+                  <span>{label}</span>
                 </Link>
               );
             })}
