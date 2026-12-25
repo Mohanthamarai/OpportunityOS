@@ -82,3 +82,49 @@ jobs:
       - run: npm run check:i18n
       - run: npm run typecheck
       - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image (locked deps + s3 extra)
+        run: docker build -f infra/docker/api.Dockerfile -t opportunityos-api:ci .
+      - name: Build Worker image (locked deps + s3 extra)
+        run: docker build -f infra/docker/worker.Dockerfile -t opportunityos-worker:ci .
+      - name: Verify non-root user and boto3 in API and Worker images
+        run: |
+          docker run --rm opportunityos-api:ci sh -c 'test "$(id -un)" = "appuser" && python -c "import boto3, opportunityos"'
+          docker run --rm opportunityos-worker:ci sh -c 'test "$(id -un)" = "appuser" && python -c "import boto3, opportunityos"'
+      - name: Validate combined production Docker Compose config
+        env:
+          POSTGRES_PASSWORD: ci-placeholder-pg-password
+          REDIS_PASSWORD: ci-placeholder-redis-password
+          DATABASE_URL: postgresql+asyncpg://postgres:ci-placeholder@postgres:5432/opportunityos
+          REDIS_URL: redis://:ci-placeholder-redis-password@redis:6379/0
+          CELERY_BROKER_URL: redis://:ci-placeholder-redis-password@redis:6379/0
+          CORS_ORIGINS: '["https://opportunityos.example"]'
+          SNAPSHOT_STORAGE_BACKEND: s3
+          S3_BUCKET: ci-placeholder-bucket
+          S3_ENDPOINT_URL: https://example.r2.cloudflarestorage.com
+          S3_REGION: auto
+          S3_ACCESS_KEY_ID: ci-placeholder-access-key
+          S3_SECRET_ACCESS_KEY: ci-placeholder-secret-key
+        run: |
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml config --format json > /tmp/compose.json
+          python3 - <<'PY'
+          import json
+          cfg = json.load(open("/tmp/compose.json"))
+          services = cfg["services"]
+          assert not services["postgres"].get("ports"), "postgres must not expose ports in prod"
+          assert not services["redis"].get("ports"), "redis must not expose ports in prod"
+          for svc in ("web", "beat"):
+              env = services[svc].get("environment", {})
+              s3_keys = [k for k in env if k.startswith("S3_")]
+              assert not s3_keys, f"{svc} must not receive S3 credentials: {s3_keys}"
+          for svc in ("api", "worker"):
+              env = services[svc].get("environment", {})
+              assert env.get("S3_BUCKET") == "ci-placeholder-bucket", f"{svc} missing S3_BUCKET"
+              assert env.get("SNAPSHOT_STORAGE_BACKEND") == "s3", f"{svc} missing SNAPSHOT_STORAGE_BACKEND"
+          assert "redisdata" in cfg.get("volumes", {}), "redisdata volume missing"
+          print("Production Compose validation passed.")
+          PY

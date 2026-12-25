@@ -13,6 +13,15 @@ services:
     ports: []
     restart: unless-stopped
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}", "--appendonly", "yes"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in production}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   api:
     restart: unless-stopped
@@ -59,3 +68,6 @@ services:
 
   web:
     restart: unless-stopped
+
+volumes:
+  redisdata:
