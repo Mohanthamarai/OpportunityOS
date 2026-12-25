@@ -13,6 +13,7 @@ from opportunityos.modules.opportunities.router import (
     opportunities_router,
     search_router,
 )
+from opportunityos.modules.organizers.router import admin_organizers_router, organizers_router
 from opportunityos.modules.platform.router import platform_router
 from opportunityos.modules.sources.router import admin_sources_router
 from opportunityos.modules.users.router import users_router
@@ -67,6 +68,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_sources_router, prefix=api_prefix)
     app.include_router(reviews_router, prefix=api_prefix)
     app.include_router(admin_ops_router, prefix=api_prefix)
+    app.include_router(organizers_router, prefix=api_prefix)
+    app.include_router(admin_organizers_router, prefix=api_prefix)
 
     return app
 

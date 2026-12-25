@@ -415,3 +415,63 @@ async def test_phase7c33_ten_languages_and_explain_analyze(pg_session: AsyncSess
         if row is not None:
             await pg_session.delete(row)
     await pg_session.commit()
+
+
+async def test_phase7c5_migration_0011_organizer_tables_and_constraints(pg_session: AsyncSession):
+    from opportunityos.db.models import OrganizerAccount, OrganizerSubmission, User
+
+    tables = set(
+        (
+            await pg_session.scalars(
+                text(
+                    "SELECT tablename FROM pg_tables "
+                    "WHERE schemaname = 'public' "
+                    "AND tablename IN ('organizer_accounts', 'organizer_submissions')"
+                )
+            )
+        ).all()
+    )
+    assert tables == {"organizer_accounts", "organizer_submissions"}
+
+    uid = "55555555-5555-4555-8555-55555555eeee"
+    user = User(id=uid, email="pg-org-test@example.org", role="user")
+    pg_session.add(user)
+    await pg_session.flush()
+
+    acct = OrganizerAccount(
+        user_id=uid,
+        organization_name="PG Test Org",
+        identity_status="invalid_status",
+    )
+    pg_session.add(acct)
+    with pytest.raises(IntegrityError):
+        await pg_session.commit()
+    await pg_session.rollback()
+
+    # Re-create valid user & account, test valid submission, clean up
+    user2 = User(id=uid, email="pg-org-test@example.org", role="user")
+    pg_session.add(user2)
+    await pg_session.flush()
+    good_acct = OrganizerAccount(
+        user_id=uid,
+        organization_name="PG Test Org",
+        identity_status="unverified",
+    )
+    pg_session.add(good_acct)
+    await pg_session.flush()
+    sub = OrganizerSubmission(
+        organizer_account_id=good_acct.id,
+        submitted_by_user_id=uid,
+        title="PG Test Submission",
+        official_url="https://example.org/pg-sub",
+        canonical_url="https://example.org/pg-sub",
+        payload_hash="a" * 64,
+        status="submitted",
+    )
+    pg_session.add(sub)
+    await pg_session.commit()
+
+    stored_user = await pg_session.get(User, uid)
+    if stored_user is not None:
+        await pg_session.delete(stored_user)
+    await pg_session.commit()

@@ -1482,3 +1482,91 @@ class ReminderSchedule(Base, UUIDPrimaryKeyMixin):
             name="ck_reminder_schedules_status",
         ),
     )
+
+
+class OrganizerAccount(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Organizer identity record — strictly separate from opportunity fact verification."""
+
+    __tablename__ = "organizer_accounts"
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    organization_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    organization_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    official_domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    identity_status: Mapped[str] = mapped_column(
+        String(32), default="unverified", nullable=False, index=True
+    )
+    verified_by_user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "identity_status IN ('unverified', 'domain_verified', 'manually_verified', 'suspended')",
+            name="ck_organizer_accounts_identity_status",
+        ),
+    )
+
+
+class OrganizerSubmission(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Untrusted organizer intake record. NEVER publishes directly."""
+
+    __tablename__ = "organizer_submissions"
+
+    organizer_account_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("organizer_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    submitted_by_user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    official_url: Mapped[str] = mapped_column(Text, nullable=False)
+    canonical_url: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    application_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category_slugs_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    source_language_tag: Mapped[str | None] = mapped_column(String(35), nullable=True)
+    country_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    original_deadline_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="submitted", nullable=False, index=True)
+    converted_candidate_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("opportunity_candidates.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewer_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'submitted', 'under_review', 'converted_to_candidate', 'rejected', 'spam')",
+            name="ck_organizer_submissions_status",
+        ),
+    )
