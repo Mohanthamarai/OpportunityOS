@@ -1,0 +1,27 @@
+{
+  "app": {
+    "name": "OpportunityOS",
+    "tagline": "Verified Global Opportunities",
+    "footerNotice": "OpportunityOS · Public listings strictly require verification and preserve original source attribution."
+  },
+  "nav": {
+    "discover": "Discover",
+    "categories": "Categories",
+    "saved": "Saved",
+    "applications": "Applications",
+    "calendar": "Calendar",
+    "notifications": "Notifications",
+    "profile": "Profile",
+    "admin": "Admin"
+  },
+  "common": {
+    "notSpecified": "Not specified",
+    "loading": "Loading…",
+    "retry": "Retry",
+    "originalLanguage": "Original language",
+    "translatedFrom": "Translated match",
+    "showOriginal": "Original",
+    "free": "Free (0)",
+    "unknownDeadline": "Deadline not specified"
+  }
+}

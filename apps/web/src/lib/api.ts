@@ -366,27 +366,53 @@ export async function fetchCalendarEvents(params?: {
 
 // ---------- Honest Formatting Helpers ----------
 
-export function formatNullableDate(iso: string | null | undefined): string {
+export function formatNullableDate(
+  iso: string | null | undefined,
+  options?: { locale?: string; timeZone?: string },
+): string {
   if (!iso) return "Not specified";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Not specified";
-  return new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(date);
+  const locale = options?.locale ?? "en-US";
+  const timeZone = options?.timeZone ?? "UTC";
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeZone,
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", {
+      dateStyle: "medium",
+      timeZone: "UTC",
+    }).format(date);
+  }
 }
 
-export function formatNullableDateTime(iso: string | null | undefined): string {
+export function formatNullableDateTime(
+  iso: string | null | undefined,
+  options?: { locale?: string; timeZone?: string },
+): string {
   if (!iso) return "Not specified";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Not specified";
-  return (
-    new Intl.DateTimeFormat("en-US", {
+  const locale = options?.locale ?? "en-US";
+  const timeZone = options?.timeZone ?? "UTC";
+  try {
+    const formatted = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
-      timeZone: "UTC",
-    }).format(date) + " UTC"
-  );
+      timeZone,
+    }).format(date);
+    return `${formatted} ${timeZone}`;
+  } catch {
+    return (
+      new Intl.DateTimeFormat("en-US", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+      }).format(date) + " UTC"
+    );
+  }
 }
 
 export function isDeadlinePast(iso: string | null | undefined): boolean {
@@ -400,9 +426,22 @@ export function formatReward(
   rewardSummary: string | null | undefined,
   rewardAmount: string | null | undefined,
   rewardCurrency: string | null | undefined,
+  options?: { locale?: string },
 ): string {
   if (rewardSummary && rewardSummary.trim()) return rewardSummary.trim();
   if (rewardAmount && rewardAmount.trim()) {
+    const num = Number(rewardAmount);
+    const locale = options?.locale ?? "en-US";
+    if (!Number.isNaN(num) && rewardCurrency && /^[A-Z]{3}$/.test(rewardCurrency)) {
+      try {
+        return new Intl.NumberFormat(locale, {
+          style: "currency",
+          currency: rewardCurrency,
+        }).format(num);
+      } catch {
+        // Fallback to literal currency code + raw amount
+      }
+    }
     return `${rewardCurrency ? `${rewardCurrency} ` : ""}${rewardAmount}`.trim();
   }
   return "Not specified";
