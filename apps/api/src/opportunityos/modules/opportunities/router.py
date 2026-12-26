@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import Select, and_, case, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -295,41 +295,42 @@ async def _query_opportunities(
     is_pg = _is_postgres(session)
     use_substring = bool(cleaned_q) and (not is_pg or needs_substring_search(cleaned_q))
     tr_match_filter_for_display = None
+    tr_scores_subq = None
 
     if cleaned_q:
-        tr_predicates = [
-            OpportunityTranslation.opportunity_id == Opportunity.id,
+        tr_match_clauses = [
             OpportunityTranslation.is_stale.is_(False),
             OpportunityTranslation.translation_source.in_(_PUBLIC_TRANSLATION_SOURCES),
         ]
         if locale_chain:
-            tr_predicates.append(OpportunityTranslation.language_code.in_(locale_chain))
+            tr_match_clauses.append(OpportunityTranslation.language_code.in_(locale_chain))
 
         if not use_substring:
             ts_query = func.websearch_to_tsquery("simple", func.unaccent(cleaned_q))
             canon_match = Opportunity.search_vector.op("@@")(ts_query)
             tr_text_match = OpportunityTranslation.search_vector.op("@@")(ts_query)
-            tr_predicates.append(tr_text_match)
+            tr_match_clauses.append(tr_text_match)
             tr_match_filter_for_display = tr_text_match
 
             canon_score = case(
                 (canon_match, func.ts_rank_cd(Opportunity.search_vector, ts_query)),
                 else_=0.0,
             )
-            tr_score_subq = (
+            tr_raw_score = func.ts_rank_cd(OpportunityTranslation.search_vector, ts_query)
+            tr_scores_subq = (
                 select(
-                    func.coalesce(
-                        func.max(func.ts_rank_cd(OpportunityTranslation.search_vector, ts_query)),
-                        0.0,
-                    )
+                    OpportunityTranslation.opportunity_id.label("opp_id"),
+                    func.max(tr_raw_score).label("tr_score"),
                 )
-                .where(*tr_predicates)
-                .correlate(Opportunity)
-                .scalar_subquery()
+                .where(*tr_match_clauses)
+                .group_by(OpportunityTranslation.opportunity_id)
+                .subquery("tr_scores")
             )
             # Reviewed translation matches receive meaningful weight (0.90x) so strong
             # translation title matches rank above weak canonical description matches.
-            rank_expr = func.greatest(canon_score, tr_score_subq * 0.90)
+            rank_expr = func.greatest(
+                canon_score, func.coalesce(tr_scores_subq.c.tr_score, 0.0) * 0.90
+            )
         else:
             canon_match = or_(
                 Opportunity.title.ilike(escaped_pattern, escape="\\"),
@@ -341,7 +342,7 @@ async def _query_opportunities(
                 OpportunityTranslation.summary.ilike(escaped_pattern, escape="\\"),
                 OpportunityTranslation.description.ilike(escaped_pattern, escape="\\"),
             )
-            tr_predicates.append(tr_text_match)
+            tr_match_clauses.append(tr_text_match)
             tr_match_filter_for_display = tr_text_match
 
             canon_score = case(
@@ -350,50 +351,47 @@ async def _query_opportunities(
                 (Opportunity.description.ilike(escaped_pattern, escape="\\"), 30.0),
                 else_=0.0,
             )
-            tr_score_subq = (
-                select(
-                    func.coalesce(
-                        func.max(
-                            case(
-                                (
-                                    OpportunityTranslation.title.ilike(
-                                        escaped_pattern, escape="\\"
-                                    ),
-                                    90.0,
-                                ),
-                                (
-                                    OpportunityTranslation.summary.ilike(
-                                        escaped_pattern, escape="\\"
-                                    ),
-                                    50.0,
-                                ),
-                                (
-                                    OpportunityTranslation.description.ilike(
-                                        escaped_pattern, escape="\\"
-                                    ),
-                                    25.0,
-                                ),
-                                else_=0.0,
-                            )
-                        ),
-                        0.0,
-                    )
-                )
-                .where(*tr_predicates)
-                .correlate(Opportunity)
-                .scalar_subquery()
+            tr_raw_score = case(
+                (OpportunityTranslation.title.ilike(escaped_pattern, escape="\\"), 90.0),
+                (OpportunityTranslation.summary.ilike(escaped_pattern, escape="\\"), 50.0),
+                (OpportunityTranslation.description.ilike(escaped_pattern, escape="\\"), 25.0),
+                else_=0.0,
             )
-            rank_expr = case((canon_score >= tr_score_subq, canon_score), else_=tr_score_subq)
+            tr_scores_subq = (
+                select(
+                    OpportunityTranslation.opportunity_id.label("opp_id"),
+                    func.max(tr_raw_score).label("tr_score"),
+                )
+                .where(*tr_match_clauses)
+                .group_by(OpportunityTranslation.opportunity_id)
+                .subquery("tr_scores")
+            )
+            tr_coalesced = func.coalesce(tr_scores_subq.c.tr_score, 0.0)
+            rank_expr = case((canon_score >= tr_coalesced, canon_score), else_=tr_coalesced)
 
-        # Use EXISTS subquery so multiple translations NEVER duplicate rows or inflate `total`.
-        tr_exists = select(OpportunityTranslation.id).where(*tr_predicates).exists()
-        filters.append(or_(canon_match, tr_exists))
+        # Phase 8.5.1: Use UNION of matching opportunity IDs instead of OR EXISTS (...)
+        # so PostgreSQL can use BOTH canonical and translation GIN/trigram indexes directly,
+        # while SQL UNION guarantees zero duplicate opportunities and accurate `total`.
+        canon_ids_q = select(Opportunity.id.label("opp_id")).where(
+            Opportunity.is_published.is_(True),
+            Opportunity.verification_status == "verified",
+            canon_match,
+        )
+        tr_ids_q = select(OpportunityTranslation.opportunity_id.label("opp_id")).where(
+            *tr_match_clauses
+        )
+        matched_ids_subq = union(canon_ids_q, tr_ids_q).subquery("matched_ids")
+        stmt = stmt.join(matched_ids_subq, matched_ids_subq.c.opp_id == Opportunity.id)
 
     if filters:
         stmt = stmt.where(*filters)
 
+    # Count BEFORE joining ranking scores so COUNT(*) never computes ts_rank_cd / scores.
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = int((await session.scalar(count_stmt)) or 0)
+
+    if sort == "relevance" and tr_scores_subq is not None:
+        stmt = stmt.outerjoin(tr_scores_subq, tr_scores_subq.c.opp_id == Opportunity.id)
 
     order_clauses = []
     if sort == "recent":

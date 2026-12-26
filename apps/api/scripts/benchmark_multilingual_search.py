@@ -765,6 +765,20 @@ async def run_benchmark(args: argparse.Namespace) -> None:
             "AND t.translation_source IN ('official','human','ai_reviewed') "
             "AND t.search_vector @@ websearch_to_tsquery('simple', unaccent('Phase85ReviewedTitleOnly')))) LIMIT 20"
         ),
+        "fts_union_reviewed_title": (
+            "SELECT o.id FROM opportunities o "
+            "JOIN ("
+            "  SELECT id AS opp_id FROM opportunities "
+            "  WHERE is_published = TRUE AND verification_status = 'verified' "
+            "  AND search_vector @@ websearch_to_tsquery('simple', unaccent('Phase85ReviewedTitleOnly')) "
+            "  UNION "
+            "  SELECT opportunity_id AS opp_id FROM opportunity_translations "
+            "  WHERE is_stale = FALSE "
+            "  AND translation_source IN ('official','human','ai_reviewed') "
+            "  AND search_vector @@ websearch_to_tsquery('simple', unaccent('Phase85ReviewedTitleOnly'))"
+            ") m ON m.opp_id = o.id "
+            "WHERE o.is_published = TRUE AND o.verification_status = 'verified' LIMIT 20"
+        ),
         "cjk_ilike_ja_3char": (
             "SELECT id, title FROM opportunities "
             "WHERE is_published = TRUE AND verification_status = 'verified' "
