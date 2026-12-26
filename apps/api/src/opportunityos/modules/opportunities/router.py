@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import Select, and_, case, func, or_, select, union
+from sqlalchemy import Float, Select, and_, case, cast, func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -295,7 +295,6 @@ async def _query_opportunities(
     is_pg = _is_postgres(session)
     use_substring = bool(cleaned_q) and (not is_pg or needs_substring_search(cleaned_q))
     tr_match_filter_for_display = None
-    tr_scores_subq = None
 
     if cleaned_q:
         tr_match_clauses = [
@@ -312,24 +311,11 @@ async def _query_opportunities(
             tr_match_clauses.append(tr_text_match)
             tr_match_filter_for_display = tr_text_match
 
-            canon_score = case(
-                (canon_match, func.ts_rank_cd(Opportunity.search_vector, ts_query)),
-                else_=0.0,
-            )
-            tr_raw_score = func.ts_rank_cd(OpportunityTranslation.search_vector, ts_query)
-            tr_scores_subq = (
-                select(
-                    OpportunityTranslation.opportunity_id.label("opp_id"),
-                    func.max(tr_raw_score).label("tr_score"),
-                )
-                .where(*tr_match_clauses)
-                .group_by(OpportunityTranslation.opportunity_id)
-                .subquery("tr_scores")
-            )
+            canon_score = cast(func.ts_rank_cd(Opportunity.search_vector, ts_query), Float)
             # Reviewed translation matches receive meaningful weight (0.90x) so strong
             # translation title matches rank above weak canonical description matches.
-            rank_expr = func.greatest(
-                canon_score, func.coalesce(tr_scores_subq.c.tr_score, 0.0) * 0.90
+            tr_score = cast(
+                func.ts_rank_cd(OpportunityTranslation.search_vector, ts_query) * 0.90, Float
             )
         else:
             canon_match = or_(
@@ -345,53 +331,53 @@ async def _query_opportunities(
             tr_match_clauses.append(tr_text_match)
             tr_match_filter_for_display = tr_text_match
 
-            canon_score = case(
-                (Opportunity.title.ilike(escaped_pattern, escape="\\"), 100.0),
-                (Opportunity.summary.ilike(escaped_pattern, escape="\\"), 60.0),
-                (Opportunity.description.ilike(escaped_pattern, escape="\\"), 30.0),
-                else_=0.0,
+            canon_score = cast(
+                case(
+                    (Opportunity.title.ilike(escaped_pattern, escape="\\"), 100.0),
+                    (Opportunity.summary.ilike(escaped_pattern, escape="\\"), 60.0),
+                    (Opportunity.description.ilike(escaped_pattern, escape="\\"), 30.0),
+                    else_=0.0,
+                ),
+                Float,
             )
-            tr_raw_score = case(
-                (OpportunityTranslation.title.ilike(escaped_pattern, escape="\\"), 90.0),
-                (OpportunityTranslation.summary.ilike(escaped_pattern, escape="\\"), 50.0),
-                (OpportunityTranslation.description.ilike(escaped_pattern, escape="\\"), 25.0),
-                else_=0.0,
+            tr_score = cast(
+                case(
+                    (OpportunityTranslation.title.ilike(escaped_pattern, escape="\\"), 90.0),
+                    (OpportunityTranslation.summary.ilike(escaped_pattern, escape="\\"), 50.0),
+                    (OpportunityTranslation.description.ilike(escaped_pattern, escape="\\"), 25.0),
+                    else_=0.0,
+                ),
+                Float,
             )
-            tr_scores_subq = (
-                select(
-                    OpportunityTranslation.opportunity_id.label("opp_id"),
-                    func.max(tr_raw_score).label("tr_score"),
-                )
-                .where(*tr_match_clauses)
-                .group_by(OpportunityTranslation.opportunity_id)
-                .subquery("tr_scores")
-            )
-            tr_coalesced = func.coalesce(tr_scores_subq.c.tr_score, 0.0)
-            rank_expr = case((canon_score >= tr_coalesced, canon_score), else_=tr_coalesced)
 
-        # Phase 8.5.1: Use UNION of matching opportunity IDs instead of OR EXISTS (...)
-        # so PostgreSQL can use BOTH canonical and translation GIN/trigram indexes directly,
-        # while SQL UNION guarantees zero duplicate opportunities and accurate `total`.
-        canon_ids_q = select(Opportunity.id.label("opp_id")).where(
+        # Phase 8.5.1 (single-pass): scan canonical and translation indexes ONCE each via
+        # UNION ALL, deduplicate and score by MAX(score) in one GROUP BY, and join by PK.
+        canon_hits_q = select(
+            Opportunity.id.label("opp_id"),
+            canon_score.label("score"),
+        ).where(
             Opportunity.is_published.is_(True),
             Opportunity.verification_status == "verified",
             canon_match,
         )
-        tr_ids_q = select(OpportunityTranslation.opportunity_id.label("opp_id")).where(
-            *tr_match_clauses
+        tr_hits_q = select(
+            OpportunityTranslation.opportunity_id.label("opp_id"),
+            tr_score.label("score"),
+        ).where(*tr_match_clauses)
+        combined = union_all(canon_hits_q, tr_hits_q).subquery("combined_hits")
+        scored_subq = (
+            select(
+                combined.c.opp_id.label("opp_id"),
+                func.max(combined.c.score).label("score"),
+            )
+            .group_by(combined.c.opp_id)
+            .subquery("scored_hits")
         )
-        matched_ids_subq = union(canon_ids_q, tr_ids_q).subquery("matched_ids")
-        stmt = stmt.join(matched_ids_subq, matched_ids_subq.c.opp_id == Opportunity.id)
+        stmt = stmt.join(scored_subq, scored_subq.c.opp_id == Opportunity.id)
+        rank_expr = scored_subq.c.score
 
     if filters:
         stmt = stmt.where(*filters)
-
-    # Count BEFORE joining ranking scores so COUNT(*) never computes ts_rank_cd / scores.
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = int((await session.scalar(count_stmt)) or 0)
-
-    if sort == "relevance" and tr_scores_subq is not None:
-        stmt = stmt.outerjoin(tr_scores_subq, tr_scores_subq.c.opp_id == Opportunity.id)
 
     order_clauses = []
     if sort == "recent":
@@ -421,7 +407,24 @@ async def _query_opportunities(
             ]
         )
 
-    rows = (await session.scalars(stmt.order_by(*order_clauses).limit(limit).offset(offset))).all()
+    # Single query returning rows + total via COUNT(*) OVER() when page is non-empty.
+    window_stmt = (
+        stmt.add_columns(func.count().over().label("_total_count"))
+        .order_by(*order_clauses)
+        .limit(limit)
+        .offset(offset)
+    )
+    result_rows = (await session.execute(window_stmt)).all()
+    if result_rows:
+        rows = [r[0] for r in result_rows]
+        total = int(result_rows[0][1])
+    else:
+        rows = []
+        if offset > 0:
+            count_stmt = select(func.count()).select_from(stmt.subquery())
+            total = int((await session.scalar(count_stmt)) or 0)
+        else:
+            total = 0
 
     matched_by_opp: dict[str, OpportunityTranslation] = {}
     if rows and cleaned_q and tr_match_filter_for_display is not None:

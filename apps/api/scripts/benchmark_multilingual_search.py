@@ -675,6 +675,10 @@ async def run_benchmark(args: argparse.Namespace) -> None:
                 "p95_ms": _pct(times_ms, 0.95),
                 "max_ms": round(times_ms[-1], 2),
             }
+            print(
+                f"QUERY {name}: total={last_total} p50={latencies[name]['p50_ms']}ms p95={latencies[name]['p95_ms']}ms",
+                flush=True,
+            )
 
         # 3. Concurrent API load test across 1, 5, 10, 25, 50
         conc_levels = [int(x.strip()) for x in args.concurrency.split(",") if x.strip()]
