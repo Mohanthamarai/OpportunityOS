@@ -34,6 +34,14 @@ interface HomePageProps {
 }
 
 const PAGE_SIZE = 20;
+const MAX_OFFSET = 100_000;
+
+function parseOffset(value: string | undefined): number {
+  if (!value || !/^\d+$/.test(value.trim())) return 0;
+  const parsed = Number(value.trim());
+  if (!Number.isSafeInteger(parsed) || parsed < 0) return 0;
+  return Math.min(parsed, MAX_OFFSET);
+}
 
 function buildQuery(
   base: Record<string, string | undefined>,
@@ -56,7 +64,7 @@ function normalizeSort(value: string | undefined): OpportunitySort {
 export default async function HomePage({ searchParams }: HomePageProps) {
   const params = await searchParams;
   const sort = normalizeSort(params.sort);
-  const offset = Math.max(0, Number.parseInt(params.offset ?? "0", 10) || 0);
+  const offset = parseOffset(params.offset);
   const isFree = params.is_free === "true";
   const hasFunding = params.has_funding === "true";
 
@@ -295,7 +303,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           <h2 id="results-heading" className="text-lg font-semibold text-slate-900">
             {data ? `Verified opportunities (${data.total})` : "Verified opportunities"}
           </h2>
-          {data && data.total > 0 ? (
+          {data && data.total > 0 && data.items.length > 0 ? (
             <p className="text-xs text-slate-500">
               Showing {offset + 1}–{Math.min(offset + data.items.length, data.total)} of {data.total}
             </p>
@@ -314,13 +322,22 @@ export default async function HomePage({ searchParams }: HomePageProps) {
         ) : data && data.items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <p className="text-sm font-medium text-slate-700">
-              No published verified opportunities match your filters.
+              {data.total > 0 && offset >= data.total
+                ? "You have reached beyond the last page of results."
+                : "No published verified opportunities match your filters."}
             </p>
             <p className="mt-1 text-xs text-slate-500">
               OpportunityOS only displays records that pass verification and source provenance
               checks.
             </p>
-            {hasActiveFilters ? (
+            {data.total > 0 && offset >= data.total ? (
+              <Link
+                href={buildQuery(currentQuery, { offset: undefined })}
+                className="mt-4 inline-flex rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Back to first page
+              </Link>
+            ) : hasActiveFilters ? (
               <Link
                 href="/"
                 className="mt-4 inline-flex rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -413,7 +430,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
                 {offset > 0 ? (
                   <Link
                     href={buildQuery(currentQuery, {
-                      offset: String(Math.max(0, offset - PAGE_SIZE)),
+                      offset: offset - PAGE_SIZE > 0 ? String(offset - PAGE_SIZE) : undefined,
                     })}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >

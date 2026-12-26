@@ -98,3 +98,23 @@ async def test_pagination_limits_and_offsets(client: AsyncClient):
     assert len(r1.json()["items"]) == 1
     assert len(r2.json()["items"]) == 1
     assert r1.json()["items"][0]["id"] != r2.json()["items"][0]["id"]
+
+    # Out-of-range limit/offset rejected cleanly with 422 (prevents BIGINT overflow / DoS scans)
+    assert (await client.get("/api/v1/opportunities?limit=0")).status_code == 422
+    assert (await client.get("/api/v1/opportunities?limit=101")).status_code == 422
+    assert (await client.get("/api/v1/opportunities?offset=-1")).status_code == 422
+    assert (await client.get("/api/v1/opportunities?offset=100001")).status_code == 422
+    assert (await client.get("/api/v1/search?q=Quantum&offset=100001")).status_code == 422
+
+    # Offset past end returns empty page while preserving accurate total via fallback count
+    past = await client.get("/api/v1/opportunities?limit=20&offset=50")
+    assert past.status_code == 200
+    assert past.json()["items"] == []
+    assert past.json()["total"] == 2
+    assert past.json()["offset"] == 50
+
+    search_past = await client.get("/api/v1/search?q=Quantum&limit=10&offset=5")
+    assert search_past.status_code == 200
+    assert search_past.json()["items"] == []
+    assert search_past.json()["total"] == 1
+    assert search_past.json()["offset"] == 5

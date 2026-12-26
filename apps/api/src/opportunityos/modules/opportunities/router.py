@@ -494,7 +494,7 @@ async def list_opportunities(
     ),
     sort: SortParam = Query(default="relevance"),
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     session: AsyncSession = Depends(get_db_session),
 ) -> PaginatedOpportunitiesOut:
     return await _query_opportunities(
@@ -547,7 +547,7 @@ async def search_opportunities(
     ),
     sort: SortParam = Query(default="relevance"),
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     session: AsyncSession = Depends(get_db_session),
 ) -> PaginatedOpportunitiesOut:
     return await _query_opportunities(

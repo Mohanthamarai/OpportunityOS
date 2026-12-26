@@ -1040,7 +1040,7 @@ async def get_application_history(
 async def list_notifications(
     unread_only: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=10_000),
     principal: AuthenticatedPrincipal = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> NotificationListOut:
@@ -1066,7 +1066,7 @@ async def list_notifications(
         await session.scalars(
             select(Notification)
             .where(*base_filters)
-            .order_by(Notification.created_at.desc())
+            .order_by(Notification.created_at.desc(), Notification.id.asc())
             .limit(limit)
             .offset(offset)
         )
